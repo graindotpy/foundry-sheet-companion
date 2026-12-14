@@ -6,23 +6,34 @@
  *
  *   node tools/android-smoke.mjs [path/to/app.apk]
  *
- * On an emulator the host's 127.0.0.1 is 10.0.2.2. For a real phone set GAME_HOST to this computer's address
- * and run `adb reverse` yourself if needed.
+ * On an emulator the host's 127.0.0.1 is 10.0.2.2. On a real phone the test uses `adb reverse`, so the phone's own
+ * 127.0.0.1 leads back to this computer over the USB cable. Env: GAME_HOST and GAME_PORT to override, SLOW=<n> to
+ * stretch every wait, KEEP=1 to leave the app installed afterwards. The app's data is wiped at the start.
  */
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { homedir } from "node:os";
 import { startFakeGame } from "./fake-game.mjs";
 
-const { _android: android } = createRequire(import.meta.url)("playwright");
+/** Playwright, or playwright-core from the live-test folder on the PC (PLAYWRIGHT_FROM names a folder that has node_modules). */
+function loadPlaywright() {
+  const bases = [import.meta.url, process.env.PLAYWRIGHT_FROM && pathToFileURL(join(process.env.PLAYWRIGHT_FROM, "x.js")).href,
+    pathToFileURL(join(homedir(), "Documents/FoundryKeeper/live-test/x.js")).href].filter(Boolean);
+  for ( const base of bases ) for ( const name of ["playwright", "playwright-core"] ) {
+    try { return createRequire(base)(name); } catch (err) { /* try the next place */ }
+  }
+  throw new Error("Playwright not found. Install it, or set PLAYWRIGHT_FROM to a folder whose node_modules has playwright-core.");
+}
+const { _android: android } = loadPlaywright();
 const REPO = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const APK = resolve(process.argv[2] ?? join(REPO, "android/app/build/outputs/apk/debug/app-debug.apk"));
 const PKG = "uk.co.grainserver.sheetcompanion";
 const SHOTS = join(REPO, ".shots", "android");
 const SLOW = Number(process.env.SLOW ?? 1); // raise on an emulator without hardware acceleration
-const adbBin = process.env.ANDROID_HOME ? join(process.env.ANDROID_HOME, "platform-tools", "adb") : "adb";
+const adbBin = process.env.ADB ?? (process.env.ANDROID_HOME ? join(process.env.ANDROID_HOME, "platform-tools", "adb") : "adb");
 const adb = (...args) => execFileSync(adbBin, args, { encoding: "utf8", timeout: 240000 * SLOW });
 const sleep = ms => new Promise(r => setTimeout(r, ms * SLOW));
 const results = [];
@@ -32,12 +43,16 @@ const info = (name, detail) => console.log(`INFO  ${name}  ${detail}`);
 if ( !existsSync(APK) ) { console.error(`No APK at ${APK}. Build one first: cd android && ./gradlew assembleDebug`); process.exit(2); }
 mkdirSync(SHOTS, { recursive: true });
 
-const game = await startFakeGame({ login: true });
-const address = `${process.env.GAME_HOST ?? "10.0.2.2"}:${game.port}`;
+const game = await startFakeGame({ login: true, port: Number(process.env.GAME_PORT ?? 0) });
+let address = "";
+let reversed = false;
 let device;
 try {
   [device] = await android.devices();
   if ( !device ) throw new Error("No Android device. Start an emulator or plug in a phone with USB debugging.");
+  const emulator = device.serial().startsWith("emulator-");
+  if ( !process.env.GAME_HOST && !emulator ) { adb("-s", device.serial(), "reverse", `tcp:${game.port}`, `tcp:${game.port}`); reversed = true; }
+  address = `${process.env.GAME_HOST ?? (emulator ? "10.0.2.2" : "127.0.0.1")}:${game.port}`;
   device.setDefaultTimeout(60000 * SLOW);
   info("device", `${device.model()} (${device.serial()}), WebView ${adb("shell", "dumpsys", "webviewupdate").match(/Current WebView package[^\n]*/)?.[0] ?? "?"}`);
 
@@ -163,6 +178,8 @@ try {
   check("run completed", false, String(err.stack ?? err).split("\n").slice(0, 3).join(" "));
   try { writeFileSync(join(SHOTS, "fail.png"), await device.screenshot()); } catch { /* no device */ }
 } finally {
+  try { if ( reversed ) adb("-s", device.serial(), "reverse", "--remove", `tcp:${game.port}`); } catch { /* cable pulled */ }
+  try { if ( device && !process.env.KEEP ) adb("-s", device.serial(), "uninstall", PKG); } catch { /* already gone */ }
   await device?.close().catch(() => {});
   await game.close().catch(() => {});
 }
