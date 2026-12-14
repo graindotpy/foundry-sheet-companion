@@ -302,6 +302,23 @@ try {
           return { answer: hit(el.querySelector(`button[data-action="${prefer}"]`) ?? el.querySelector('button[data-action="use"]') ?? [...el.querySelectorAll('button[type="submit"]')].at(-1)),
             close: hit(el.querySelector('[data-action="close"]')) };
         }, prefer);
+        // The title's own text (not its box, which dnd5e stretches over the header) must stay clear of the icon and the X.
+        const title = await dlg.evaluate(el => {
+          const t = el.querySelector(".window-header .window-title");
+          if ( !t || !t.firstChild ) return null;
+          const range = document.createRange();
+          range.selectNodeContents(t);
+          const box = t.getBoundingClientRect();
+          const text = range.getBoundingClientRect();
+          const left = Math.max(text.left, box.left + parseFloat(getComputedStyle(t).paddingLeft));
+          const right = Math.min(text.right, box.right - parseFloat(getComputedStyle(t).paddingRight));
+          const edge = sel => el.querySelector(`.window-header ${sel}`)?.getBoundingClientRect();
+          const icon = edge(".window-icon");
+          const close = edge('[data-action="close"]');
+          return { text: t.textContent.trim(), left: Math.round(left), right: Math.round(right), iconRight: icon?.width ? Math.round(icon.right) : null, closeLeft: close ? Math.round(close.left) : null };
+        });
+        if ( title ) check(`${shotName}: the title is clear of the icon and the close button`,
+          ((title.iconRight === null) || (title.left >= title.iconRight)) && ((title.closeLeft === null) || (title.right <= title.closeLeft)), JSON.stringify(title));
         check(`${shotName}: its buttons can be tapped`, reach.answer.startsWith("ok") && reach.close.startsWith("ok"), JSON.stringify(reach));
       }
       await button.tap();

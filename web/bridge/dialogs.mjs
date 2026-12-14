@@ -21,7 +21,11 @@ html.sheet-companion-dialog #sheet-companion-scrim { display: block; }
 .${LIFTED} .window-resize-handle, .${LIFTED} .window-resizable-handle { display: none !important; }
 .${LIFTED} { --checkbox-size: 24px; }
 .${LIFTED} .window-header { gap: 8px !important; padding-inline: 12px 4px !important; }
-.${LIFTED} .window-header .window-title { min-width: 0 !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; }
+/* dnd5e lays the title over the whole header (position: absolute), so it is kept clear of the icon and the X from inside. */
+.${LIFTED} .window-header .window-title {
+  min-width: 0 !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important;
+  padding-inline: 48px !important; box-sizing: border-box !important; font-size: 19px !important;
+}
 .${LIFTED} .window-header .header-control { flex: 0 0 44px !important; width: 44px !important; min-width: 44px; }
 .${LIFTED} button, .${LIFTED} select, .${LIFTED} input:not([type="checkbox"]):not([type="radio"]) { min-height: 44px; font-size: 16px; }
 `;
