@@ -279,6 +279,10 @@ try {
     const text = el => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
     const hit = b => { if ( !b ) return "missing"; const r = b.getBoundingClientRect(); const top = root.elementFromPoint(r.left + (r.width / 2), r.top + (r.height / 2));
       return (top && (top === b || b.contains(top))) ? `ok ${Math.round(r.width)}x${Math.round(r.height)}` : `covered by ${top?.tagName}.${top?.className}`; };
+    // In full view: the middle, and a point just inside the top and the bottom edge, all land on the element itself.
+    const whole = el => { if ( !el ) return "missing"; const r = el.getBoundingClientRect(); const x = r.left + (r.width / 2);
+      const off = [r.top + 3, r.top + (r.height / 2), r.bottom - 3].map(y => root.elementFromPoint(x, y)).find(top => !top || !(top === el || el.contains(top)));
+      return off === undefined ? `ok ${Math.round(r.top)}-${Math.round(r.bottom)}` : `covered by ${off?.tagName}.${off?.className} at ${Math.round(r.top)}-${Math.round(r.bottom)}`; };
     const wins = [...document.querySelectorAll(".roll-configuration")];
     const real = wins.at(-1);
     const panel = root.querySelector(".panel").getBoundingClientRect();
@@ -290,6 +294,7 @@ try {
       fields: [...new Set([...root.querySelectorAll(".prompt [data-prompt-field]")].map(e => e.dataset.promptField))],
       focus: root.activeElement?.dataset?.promptField ?? "", typed: field?.value ?? null,
       answer: hit(root.querySelector(`.prompt .answer[data-prompt-press="${prefer}"]`)), cancel: hit(root.querySelector(".panel-close")),
+      field: whole(field), formulaSeen: whole(root.querySelector(".prompt .formula-text")),
       panel: { x: Math.round(panel.x), y: Math.round(panel.y), width: Math.round(panel.width), bottom: Math.round(panel.bottom) },
       windows: wins.map(w => ({ mirrored: w.classList.contains("sheet-companion-mirrored"), lifted: w.classList.contains("sheet-companion-lifted"),
         right: Math.round(w.getBoundingClientRect().right), visibility: getComputedStyle(w).visibility })),
@@ -486,11 +491,16 @@ try {
     await sleep(600);
     const typed = await boxNow("advantage");
     await shot("roll-box-bonus-keyboard");
-    check("roll box: dnd5e's formula follows the bonus as it is typed", (typed.formulas[0] !== plain.formulas[0]) && /\+\s*2$/.test(typed.formulas[0] ?? "")
-      && (typed.formulas[0] === typed.real?.formulas[0]) && (typed.real?.typed === "2"), JSON.stringify({ before: plain.formulas, after: typed.formulas, real: typed.real }));
+    // dnd5e decides where in the formula the bonus goes (5.3.3 puts it before the modifier), so only its presence is checked.
+    const terms = f => String(f ?? "").split(/\s*[+-]\s*/).length;
+    check("roll box: dnd5e's formula follows the bonus as it is typed", (typed.formulas[0] !== plain.formulas[0]) && (terms(typed.formulas[0]) === terms(plain.formulas[0]) + 1)
+      && /\+ 2( |$)/.test(typed.formulas[0] ?? "") && (typed.formulas[0] === typed.real?.formulas[0]) && (typed.real?.typed === "2"), JSON.stringify({ before: plain.formulas, after: typed.formulas, real: typed.real }));
     check("roll box: typing is not interrupted when the formula changes", /situational$/.test(typed.focus) && (typed.typed === "2"), JSON.stringify({ focus: typed.focus, typed: typed.typed }));
     check("roll box: with the keyboard open the box still fits and its answers can be tapped", (typed.panel.y >= 0) && (typed.panel.bottom <= 482) && typed.answer.startsWith("ok"),
       JSON.stringify({ panel: typed.panel, answer: typed.answer }));
+    check("roll box: with the keyboard open the bonus being typed and the formula are in full view", typed.field.startsWith("ok") && typed.formulaSeen.startsWith("ok"),
+      JSON.stringify({ field: typed.field, formula: typed.formulaSeen, card: await cardNow() }));
+    check("roll box: the last roll's result is not left up over a new roll", (await cardNow()) === null, JSON.stringify(await cardNow()));
     await phone.setViewportSize({ width: 390, height: 844 });
     await sleep(700);
     toasts.push(await phone.locator(`${ROOT} .toast.show`).innerText().catch(() => ""));
@@ -501,7 +511,8 @@ try {
     const answered = await answer(null, "advantage");
     const got = await fresh(before, 1);
     const rolled = await desk.evaluate(id => { const r = game.messages.get(id)?.rolls[0]; return r ? { formula: r.formula, total: r.total } : null; }, got[0]?.id);
-    check("roll box: the bonus and Advantage reach dnd5e's roll", (answered === 1) && (got.length === 1) && /2d20kh/.test(rolled?.formula ?? "") && /\+\s*2$/.test(rolled?.formula ?? ""),
+    check("roll box: the bonus and Advantage reach dnd5e's roll", (answered === 1) && (got.length === 1) && /^2d20(adv|kh)/.test(rolled?.formula ?? "")
+      && (String(rolled?.formula ?? "").replace(/^2d20\w*/, "1d20") === typed.formulas[0]),
       JSON.stringify({ got, rolled }));
     const card = await cardNow();
     check("result card: it shows that roll", !!card && (card.total === String(rolled?.total)), JSON.stringify(card));

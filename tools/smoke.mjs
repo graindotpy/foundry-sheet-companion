@@ -100,16 +100,54 @@ try {
   check("game: the strip shows the total too", (await page.locator(`${root} .result`).innerText()).includes("17"));
   await page.waitForTimeout(4500);
   check("result card: it stays until it is put away", (await card.count()) === 1);
+  // A new roll's box clears the last result away, so it is not taken for the new roll's.
+  await skill.tap();
+  await box.waitFor();
+  await page.waitForTimeout(250);
+  check("result card: a new roll's box clears the last result away", (await card.count()) === 0);
+  await page.locator(`${root} .answer[data-prompt-press="normal"]`).tap();
+  await page.waitForFunction(() => window.rolled === 2, null, { timeout: 5000 }).catch(() => {});
+  await page.waitForTimeout(400);
   await card.tap();
   await page.waitForTimeout(200);
   check("result card: a tap puts it away", (await card.count()) === 0);
   // Cancel: the roll is called off in the game as well, and nothing is rolled.
   await skill.tap();
   await box.waitFor();
+  await page.waitForTimeout(250);
   await page.locator(`${root} .panel-close`).tap();
   await page.waitForTimeout(400);
-  check("roll box: Cancel calls the roll off in the game", (await page.evaluate(() => (window.rolled === 1) && (document.querySelectorAll("dialog.roll-configuration").length === 0)))
+  check("roll box: Cancel calls the roll off in the game", (await page.evaluate(() => (window.rolled === 2) && (document.querySelectorAll("dialog.roll-configuration").length === 0)))
     && ((await box.count()) === 0) && ((await card.count()) === 0));
+  // A damage roll with two formulas: bonuses typed into both, one straight after the other, must both reach the game.
+  await page.locator(`${root} .tab`, { hasText: "Actions" }).tap();
+  await page.waitForTimeout(600);
+  await page.locator(`${root} .page[data-page="actions"] .row.item`, { hasText: "Mace" }).tap();
+  await page.waitForTimeout(400);
+  await page.locator(`${root} .panel [data-act="rollDamage"]`).first().tap();
+  await box.waitFor();
+  await page.locator(`${root} input[data-prompt-field="roll.0.situational"]`).pressSequentially("1", { delay: 20 });
+  await page.locator(`${root} input[data-prompt-field="roll.1.situational"]`).pressSequentially("2", { delay: 20 });
+  await page.waitForFunction(() => [...document.querySelector("#sheet-companion-root").shadowRoot.querySelectorAll(".formula-text")].map(e => e.textContent).join("|") === "1d6 + 2 + 1|1d4 + 2", null, { timeout: 5000 }).catch(() => {});
+  const two = await page.evaluate(() => {
+    const el = document.querySelector("#sheet-companion-root").shadowRoot;
+    return { formulas: [...el.querySelectorAll(".formula-text")].map(e => e.textContent), answers: [...el.querySelectorAll(".answer")].map(b => b.textContent.trim()),
+      values: [...el.querySelectorAll("input[data-prompt-field]")].map(i => i.value) };
+  });
+  check("roll box: two formulas each follow their own bonus, typed one straight after the other",
+    (two.formulas.join("|") === "1d6 + 2 + 1|1d4 + 2") && (two.values.join() === "1,2") && (two.answers.join() === "Critical Hit,Normal"), JSON.stringify(two));
+  await page.locator(`${root} .answer[data-prompt-press="critical"]`).tap();
+  await page.waitForFunction(() => window.rolled === 3, null, { timeout: 5000 }).catch(() => {});
+  await page.waitForTimeout(400);
+  const damage = await page.evaluate(() => window.lastRoll);
+  check("roll box: both bonuses and the answer reach the game's window", (damage?.action === "critical") && (damage?.bonuses?.join() === "1,2"), JSON.stringify(damage));
+  check("result card: a roll from an item's box is held above that box", (await card.innerText().catch(() => "")).includes("9")
+    && ((await page.locator(`${root} .panel [data-act="rollDamage"]`).count()) > 0)
+    && ((await card.boundingBox())?.y + (await card.boundingBox())?.height <= (await page.locator(`${root} .panel`).boundingBox())?.y), (await card.innerText().catch(() => "")).replace(/\s+/g, " "));
+  await page.waitForTimeout(4200);
+  await page.locator(`${root} .panel-close`).tap();
+  await page.waitForTimeout(300);
+  check("result card: closing the item's box puts it away", (await card.count()) === 0);
   // Any other window of the game's (a rest) still comes up as it is, over the sheet.
   await page.locator(`${root} .tab`, { hasText: "More" }).tap();
   await page.waitForTimeout(600);

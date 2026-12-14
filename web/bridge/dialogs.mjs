@@ -72,7 +72,9 @@ export function installDialogs({ doc = document, onToast, onPrompt } = {}) {
 
   const lifted = () => [...doc.querySelectorAll(`.${LIFTED}`)];
   const sync = () => doc.documentElement.classList.toggle("sheet-companion-dialog", lifted().length > 0);
-  const mirrored = () => [...doc.querySelectorAll(`.${MIRRORED}`)];
+  /** Roll windows the player has called off: on their way out, and no longer anything to show. */
+  const dismissed = new WeakSet();
+  const mirrored = () => [...doc.querySelectorAll(`.${MIRRORED}`)].filter(el => !dismissed.has(el));
   const lift = el => {
     if ( !(el instanceof Element) || !el.matches(WINDOW) || el.closest("#interface, #sheet-companion-root") ) return;
     if ( onPrompt && isRollPrompt(el) ) watch(el);
@@ -191,8 +193,12 @@ export function installDialogs({ doc = document, onToast, onPrompt } = {}) {
       },
       cancel({ id } = {}) {
         const el = current(id);
-        if ( el ) close(el);
-        return !!el;
+        if ( !el ) return false;
+        // Foundry takes a moment to fade a window out. Whatever it still redraws meanwhile is not shown again.
+        dismissed.add(el);
+        close(el);
+        soon();
+        return true;
       }
     }
   };

@@ -52,6 +52,8 @@ export function mount(rootEl, bridge, host, opts = {}) {
   const sections = new Map();
   let toastTimer = null;
   let typingTimer = null;
+  /** Roll box fields changed since dnd5e was last told. */
+  const unsent = new Set();
   let drawnPrompt = null;
   let asking = 0;
   let askedAt = 0;
@@ -234,6 +236,7 @@ export function mount(rootEl, bridge, host, opts = {}) {
     if ( state.prompt ) {
       const id = state.prompt.id;
       clearTimeout(typingTimer);
+      unsent.clear();
       state.prompt = null;
       state.promptValues = {};
       drawPanel();
@@ -261,18 +264,29 @@ export function mount(rootEl, bridge, host, opts = {}) {
     state.prompt = view;
     if ( !view ) {
       clearTimeout(typingTimer);
+      unsent.clear();
       state.promptValues = {};
       if ( was ) drawPanel();
       return;
     }
-    if ( was?.id !== view.id ) state.promptValues = {};
+    if ( was?.id !== view.id ) {
+      clearTimeout(typingTimer);
+      unsent.clear();
+      state.promptValues = {};
+      // A new roll starts with a clean top of the screen, so the last result is not taken for this one's. Inside an
+      // item's box the card stays: the to-hit result is wanted while the damage is rolled.
+      if ( state.panel?.type !== "item" ) clearOutcome();
+    }
     drawPanel();
   }
 
-  /** Pass on what was entered, so dnd5e's formula follows it. */
-  function sendPrompt(name) {
-    if ( !state.prompt ) return;
-    bridge.act("promptSet", { id: state.prompt.id, values: { [name]: state.promptValues[name] } });
+  /** Pass on what was entered and not yet sent (every such field, in one go), so dnd5e's formulas follow it. */
+  function sendPrompt() {
+    clearTimeout(typingTimer);
+    const names = [...unsent];
+    unsent.clear();
+    if ( !state.prompt || !names.length ) return;
+    bridge.act("promptSet", { id: state.prompt.id, values: Object.fromEntries(names.map(n => [n, state.promptValues[n]])) });
   }
 
   function setPromptField(el) {
@@ -283,12 +297,15 @@ export function mount(rootEl, bridge, host, opts = {}) {
     else if ( "value" in el.dataset ) values[name] = el.dataset.value;
     else values[name] = el.value;
     if ( el.tagName !== "INPUT" ) patchPrompt(panelEl, state.prompt, values);
-    sendPrompt(name);
+    unsent.add(name);
+    sendPrompt();
   }
 
   async function answerPrompt(button) {
     if ( !state.prompt || panelEl.querySelector('.answer[aria-busy="true"]') ) return;
+    // The answer carries everything that was entered, sent or not.
     clearTimeout(typingTimer);
+    unsent.clear();
     for ( const b of panelEl.querySelectorAll(".answer") ) b.setAttribute("aria-busy", "true");
     const id = state.prompt.id;
     const free = () => { for ( const b of panelEl.querySelectorAll(".answer") ) b.removeAttribute("aria-busy"); };
@@ -375,13 +392,20 @@ export function mount(rootEl, bridge, host, opts = {}) {
     const el = event.target.closest?.("input[data-prompt-field]");
     if ( !el || !state.prompt ) return;
     state.promptValues[el.dataset.promptField] = el.value;
+    unsent.add(el.dataset.promptField);
     clearTimeout(typingTimer);
-    typingTimer = setTimeout(() => sendPrompt(el.dataset.promptField), PROMPT_TYPING_MS);
+    typingTimer = setTimeout(sendPrompt, PROMPT_TYPING_MS);
   });
   panelEl.addEventListener("change", event => {
     const el = event.target.closest?.("select[data-prompt-field]");
     if ( el ) setPromptField(el);
   });
+  // The keyboard opening leaves the box less room: the field being typed in is kept in view, clear of the answers.
+  const showField = () => {
+    const el = shadow.activeElement;
+    if ( el?.matches?.("input[data-prompt-field]") ) el.scrollIntoView({ block: "nearest" });
+  };
+  panelEl.addEventListener("focusin", () => setTimeout(showField, 50));
   panelEl.addEventListener("keydown", event => {
     // "Done" on the phone's keyboard puts the keyboard away. It never rolls: the answers are the buttons.
     if ( (event.key === "Enter") && event.target.matches?.("input[data-prompt-field]") ) { event.preventDefault(); event.target.blur(); }
@@ -415,7 +439,7 @@ export function mount(rootEl, bridge, host, opts = {}) {
     const later = globalThis.requestAnimationFrame ?? (fn => setTimeout(fn, 32));
     later(() => later(() => app.classList.add("ready")));
   });
-  const onResize = () => placePager();
+  const onResize = () => { placePager(); setTimeout(showField, 50); };
   globalThis.addEventListener?.("resize", onResize);
 
   /* ---------- bridge ---------- */

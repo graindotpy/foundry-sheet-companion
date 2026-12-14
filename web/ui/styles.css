@@ -227,6 +227,8 @@ select.input { padding-right: 36px; background-image: linear-gradient(45deg, tra
 .answer { min-height: 56px; padding: 0 8px; font-weight: 700; }
 /* The answers stay in reach when the box is taller than the room left for it (the keyboard is open): the rest scrolls under them. */
 @media (min-height: 460px) {
+  .panel:has(.prompt) { scroll-padding-bottom: 168px; }
+  .panel:has(.answers.of2), .panel:has(.answers.of1) { scroll-padding-bottom: 102px; }
   .answers { position: sticky; bottom: calc(-20px - var(--inset-bottom)); z-index: 1; margin: 8px 0 calc(-20px - var(--inset-bottom)); padding: 12px 0 calc(20px + var(--inset-bottom)); background: linear-gradient(to bottom, transparent, var(--night) 12px); }
 }
 .ask.inline { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 14px; }
@@ -239,7 +241,8 @@ select.input { padding-right: 36px; background-image: linear-gradient(45deg, tra
 .ready .outcome.show { transition: transform 0.18s ease-out, opacity 0.18s ease-out; }
 .outcome-main { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 16px; }
 .outcome-total { min-width: 68px; text-align: center; font: 700 56px/1 var(--tight); color: var(--brass); font-variant-numeric: tabular-nums; }
-.outcome-label { font: 700 18px/1.25 var(--serif); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.outcome-label { font: 700 18px/1.25 var(--serif); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
+.outcome .row-meta { white-space: normal; overflow-wrap: anywhere; }
 .outcome.crit { border-color: var(--mend); }
 .outcome.crit .outcome-total, .outcome-older.crit .outcome-older-total { color: var(--mend); }
 .outcome.fumble { border-color: var(--harm); }

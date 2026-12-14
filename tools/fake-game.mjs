@@ -19,10 +19,11 @@ import { fakeActor, CONFIG_DND5E } from "/fixtures/fake-actor.mjs";
 const actor = fakeActor();
 actor.type = "character"; actor.isOwner = true;
 const items = actor.items; actor.items = Object.assign(items, { get: id => items.find(i => i.id === id) });
-// dnd5e's roll window, in the shape dnd5e 5 gives it: a title, one formula with its bonus field, the roll mode and
-// three answers. Like the real one it redraws the formula part (bonus field included) when anything in it changes.
+// dnd5e's roll window, in the shape dnd5e 5 gives it: a title, a line per formula with its own bonus field, the roll
+// mode and the answers. Like the real one it redraws the formula part (bonus fields included) when anything changes.
 let wins = 0;
-const ask = (title, base) => new Promise(done => {
+const ask = (title, bases, answers = [["advantage", "Advantage"], ["normal", "Normal", true], ["disadvantage", "Disadvantage"]]) => new Promise(done => {
+  bases = [bases].flat();
   const win = document.createElement("dialog");
   win.id = "roll-configuration-" + (++wins);
   win.className = "application dnd5e2 roll-configuration";
@@ -33,26 +34,41 @@ const ask = (title, base) => new Promise(done => {
     + '<fieldset><div class="form-group"><label>Roll Mode</label><div class="form-fields"><select name="rollMode">'
     + '<option value="publicroll" selected>Public Roll</option><option value="gmroll">Private GM Roll</option><option value="blindroll">Blind GM Roll</option><option value="selfroll">Self Roll</option>'
     + '</select></div></div></fieldset>'
-    + '<nav class="dialog-buttons"><button type="submit" data-action="advantage">Advantage</button><button type="submit" data-action="normal" autofocus>Normal</button>'
-    + '<button type="submit" data-action="disadvantage">Disadvantage</button></nav></form>';
+    + '<nav class="dialog-buttons">' + answers.map(([action, label, usual]) => '<button type="submit" data-action="' + action + '"' + (usual ? " autofocus" : "") + '>' + label + '</button>').join("") + '</nav></form>';
   const form = win.querySelector("form");
-  const draw = bonus => {
-    win.querySelector(".rolls").innerHTML = '<ul class="formulas unlist"><li><div class="formula-line"><span class="formula"></span><span class="label">Formula</span></div>'
-      + '<div class="form-group"><input type="text" name="roll.0.situational" placeholder="Situational Bonus"></div></li></ul>';
-    win.querySelector(".formula").textContent = base + (bonus ? " + " + bonus : "");
-    win.querySelector("input").value = bonus;
+  const entered = () => bases.map((base, i) => form.elements["roll." + i + ".situational"]?.value.trim() ?? "");
+  const draw = bonuses => {
+    win.querySelector(".rolls").innerHTML = '<ul class="formulas unlist">' + bases.map((base, i) => '<li><div class="formula-line"><span class="formula"></span><span class="label">Formula</span></div>'
+      + '<div class="form-group"><input type="text" name="roll.' + i + '.situational" placeholder="Situational Bonus"></div></li>').join("") + '</ul>';
+    win.querySelectorAll(".formula").forEach((el, i) => { el.textContent = bases[i] + (bonuses[i] ? " + " + bonuses[i] : ""); });
+    win.querySelectorAll(".rolls input").forEach((el, i) => { el.value = bonuses[i] ?? ""; });
   };
-  draw("");
-  form.addEventListener("change", () => { const bonus = form.elements["roll.0.situational"].value.trim(); window.redraws = (window.redraws ?? 0) + 1; setTimeout(() => draw(bonus), 10); });
+  draw([]);
+  form.addEventListener("change", () => { const bonuses = entered(); window.redraws = (window.redraws ?? 0) + 1; setTimeout(() => draw(bonuses), 10); });
   form.addEventListener("submit", event => {
     event.preventDefault();
-    const answer = { action: event.submitter?.dataset.action, bonus: form.elements["roll.0.situational"].value.trim(), rollMode: form.elements.rollMode.value };
+    const bonuses = entered();
+    const answer = { action: event.submitter?.dataset.action, bonus: bonuses[0], bonuses, rollMode: form.elements.rollMode.value };
     win.remove(); done(answer);
   });
   win.querySelector('[data-action="close"]').addEventListener("click", () => { win.remove(); done(null); });
   document.body.appendChild(win);
   win.show();
 });
+// A damage roll with two formulas (the weapon's own and a rider), each with its own bonus field.
+for ( const it of items ) {
+  const acts = it.system.activities;
+  it.system.activities = Object.assign(acts, { get: id => acts.find(a => a.id === id) });
+  for ( const a of acts ) a.rollDamage = async (config, dialog) => {
+    const answer = dialog?.configure === false ? { action: "normal", bonuses: ["", ""] } : await ask("Damage Roll", ["1d6 + 2", "1d4"], [["critical", "Critical Hit"], ["normal", "Normal", true]]);
+    if ( !answer ) return null;
+    window.rolled = (window.rolled ?? 0) + 1;
+    window.lastRoll = answer;
+    hooks.createChatMessage?.forEach(fn => fn({ id: "m" + window.rolled, author: { id: "u1" }, flavor: it.name + ": damage",
+      flags: { dnd5e: { roll: { type: "damage" } } }, rolls: [{ total: 6, formula: "1d6 + 2", dice: [{ faces: 6, results: [{ result: 4, active: true }] }] },
+        { total: 3, formula: "1d4", dice: [{ faces: 4, results: [{ result: 3, active: true }] }] }] }));
+  };
+}
 // A window that is not a roll (dnd5e's rest window): the sheet lifts it over itself as it is.
 const rest = () => new Promise(done => {
   const win = document.createElement("dialog");
@@ -83,6 +99,7 @@ actor.challengeConcentration = async () => {};
 const hooks = {};
 window.Hooks = { on: (n, fn) => (hooks[n] ??= []).push(fn) };
 window.CONFIG = { DND5E: CONFIG_DND5E };
+window.TextEditor = { enrichHTML: async html => html };
 window.CONST = { DICE_ROLL_MODES: { PUBLIC: "publicroll", PRIVATE: "gmroll", BLIND: "blindroll", SELF: "selfroll" } };
 window.ui = { notifications: { notify() {} } };
 // Like Foundry: a complaint about the screen size every time the window changes size (a phone's keyboard opening).
