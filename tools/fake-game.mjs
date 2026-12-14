@@ -19,6 +19,8 @@ import { fakeActor, CONFIG_DND5E } from "/fixtures/fake-actor.mjs";
 const actor = fakeActor();
 actor.type = "character"; actor.isOwner = true;
 const items = actor.items; actor.items = Object.assign(items, { get: id => items.find(i => i.id === id) });
+// A message sent from this client: Foundry runs "preCreate" here only, then "create" on every client of the user.
+const send = message => { hooks.preCreateChatMessage?.forEach(fn => fn(message)); setTimeout(() => hooks.createChatMessage?.forEach(fn => fn({ ...message })), 30); };
 // dnd5e's roll window, in the shape dnd5e 5 gives it: a title, a line per formula with its own bonus field, the roll
 // mode and the answers. Like the real one it redraws the formula part (bonus fields included) when anything changes.
 let wins = 0;
@@ -64,9 +66,9 @@ for ( const it of items ) {
     if ( !answer ) return null;
     window.rolled = (window.rolled ?? 0) + 1;
     window.lastRoll = answer;
-    hooks.createChatMessage?.forEach(fn => fn({ id: "m" + window.rolled, author: { id: "u1" }, flavor: it.name + ": damage",
+    send({ id: "m" + window.rolled, author: { id: "u1" }, flavor: it.name + ": damage",
       flags: { dnd5e: { roll: { type: "damage" } } }, rolls: [{ total: 6, formula: "1d6 + 2", dice: [{ faces: 6, results: [{ result: 4, active: true }] }] },
-        { total: 3, formula: "1d4", dice: [{ faces: 4, results: [{ result: 3, active: true }] }] }] }));
+        { total: 3, formula: "1d4", dice: [{ faces: 4, results: [{ result: 3, active: true }] }] }] });
   };
 }
 // A window that is not a roll (dnd5e's rest window): the sheet lifts it over itself as it is.
@@ -88,8 +90,8 @@ actor.rollSkill = async (config, dialog) => {
   window.rolled = (window.rolled ?? 0) + 1;
   window.lastRoll = answer;
   const extra = Number(answer.bonus) || 0;
-  hooks.createChatMessage?.forEach(fn => fn({ id: "m" + window.rolled, author: { id: "u1" }, flavor: "Skill check",
-    flags: { dnd5e: { roll: { type: "skill" } } }, rolls: [{ total: 14 + extra, formula: "1d20 + 2" + (extra ? " + " + extra : ""), dice: [{ faces: 20, results: [{ result: 12, active: true }] }] }] }));
+  send({ id: "m" + window.rolled, author: { id: "u1" }, flavor: "Skill check",
+    flags: { dnd5e: { roll: { type: "skill" } } }, rolls: [{ total: 14 + extra, formula: "1d20 + 2" + (extra ? " + " + extra : ""), dice: [{ faces: 20, results: [{ result: 12, active: true }] }] }] });
 };
 // The same user rolling at the desktop: the message reaches this client like any other.
 window.elsewhere = () => hooks.createChatMessage?.forEach(fn => fn({ id: "desk1", author: { id: "u1" }, flavor: "Desk roll",

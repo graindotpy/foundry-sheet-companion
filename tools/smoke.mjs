@@ -115,6 +115,11 @@ try {
   await skill.tap();
   await box.waitFor();
   await page.waitForTimeout(250);
+  // The same user rolling at the desktop meanwhile: it joins the strip, and is not held up as this phone's result.
+  await page.evaluate(() => window.elsewhere());
+  await page.waitForTimeout(300);
+  check("result card: a roll made at the desktop while the phone's roll box is open raises no card", (await page.locator(`${root} .result`).innerText()).includes("9")
+    && ((await card.count()) === 0));
   await page.locator(`${root} .panel-close`).tap();
   await page.waitForTimeout(400);
   check("roll box: Cancel calls the roll off in the game", (await page.evaluate(() => (window.rolled === 2) && (document.querySelectorAll("dialog.roll-configuration").length === 0)))

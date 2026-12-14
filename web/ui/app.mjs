@@ -17,8 +17,6 @@ const STATUS_TEXT = {
   snapshot: "Showing your last-known sheet while the game loads…"
 };
 const LONG_PRESS_MS = 450;
-/** A roll that reaches the chat this soon after something was asked from this phone is taken to be its result. */
-const OWN_ROLL_MS = 6000;
 const PROMPT_TYPING_MS = 450;
 const ANSWER_WAIT_MS = 3000;
 const PAGE_KEY = "sheet-companion.page";
@@ -55,17 +53,6 @@ export function mount(rootEl, bridge, host, opts = {}) {
   /** Roll box fields changed since dnd5e was last told. */
   const unsent = new Set();
   let drawnPrompt = null;
-  let asking = 0;
-  let askedAt = 0;
-
-  /** Everything the player asks for goes through here, so a roll that follows can be told from one made elsewhere. */
-  async function ask(name, args) {
-    asking++;
-    askedAt = Date.now();
-    try { return await bridge.act(name, args); }
-    finally { asking--; askedAt = Date.now(); }
-  }
-
   const ctx = () => ({
     model: state.model,
     rolls: state.rolls,
@@ -309,7 +296,7 @@ export function mount(rootEl, bridge, host, opts = {}) {
     for ( const b of panelEl.querySelectorAll(".answer") ) b.setAttribute("aria-busy", "true");
     const id = state.prompt.id;
     const free = () => { for ( const b of panelEl.querySelectorAll(".answer") ) b.removeAttribute("aria-busy"); };
-    const result = await ask("promptPress", { id, action: button.dataset.promptPress, values: state.promptValues });
+    const result = await bridge.act("promptPress", { id, action: button.dataset.promptPress, values: state.promptValues });
     // A refused answer leaves the box open to try again. A taken one closes it from dnd5e's side, as its window
     // closes; should dnd5e keep its window open after all, the box can be answered again.
     if ( !result?.ok ) free();
@@ -335,7 +322,7 @@ export function mount(rootEl, bridge, host, opts = {}) {
     const closes = button.dataset.closes;
     button.setAttribute("aria-busy", "true");
     if ( closes ) closePanel();
-    try { await ask(button.dataset.act, args); }
+    try { await bridge.act(button.dataset.act, args); }
     finally { button.removeAttribute("aria-busy"); }
   }
 
@@ -454,7 +441,7 @@ export function mount(rootEl, bridge, host, opts = {}) {
       drawResult();
       if ( (state.panel?.type === "rolls") && !state.prompt ) drawPanel();
       // Rolls made from this phone go up on the card. One made on the desktop only joins the list of last rolls.
-      if ( (asking > 0) || (Date.now() - askedAt < OWN_ROLL_MS) ) {
+      if ( event.own ) {
         // While an item's box is open its rolls collect (to hit, then damage). Otherwise the card shows the one roll.
         state.outcome = state.panel?.type === "item" ? [event.roll, ...state.outcome].slice(0, 3) : [event.roll];
         drawOutcome();

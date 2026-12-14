@@ -35,7 +35,7 @@ export async function startPreview(root, host, params) {
       : { id: String(Date.now()), label: w.label, total: d20 + 5, formula: action === "normal" ? "1d20 + 5" : action === "advantage" ? "2d20kh + 5" : "2d20kl + 5",
         dice: `d20: ${d20}`, kind: "attack", crit: d20 === 20, fumble: d20 === 1 };
     bridge.rolls = [roll, ...bridge.rolls].slice(0, 10);
-    emit({ type: "roll", roll, rolls: bridge.rolls });
+    emit({ type: "roll", roll, rolls: bridge.rolls, own: true });
   };
   const bridge = {
     status: params.get("status") || "live",

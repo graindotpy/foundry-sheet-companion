@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { LiveBridge, plainMessage } from "../web/bridge/live-bridge.mjs";
+import { LiveBridge, plainMessage, rollPrint } from "../web/bridge/live-bridge.mjs";
 import { SnapshotBridge } from "../web/bridge/snapshot-bridge.mjs";
 import { relabel, standIn, installGuard } from "../web/bridge/guard.mjs";
 import { isSizeComplaint } from "../web/bridge/dialogs.mjs";
@@ -412,4 +412,35 @@ test("the roll box: dnd5e's roll window reaches the sheet as data, and its answe
   bridge.setPrompt(null);
   assert.equal(bridge.prompt, null);
   assert.deepEqual(events.at(-1), { type: "prompt", prompt: null });
+});
+
+test("a roll sent from this client is marked as its own; the same user's roll from the desktop is not", () => {
+  const { bridge, events, fire } = started();
+  const roll = (id, total, die) => ({ id, author: { id: "me" }, flavor: "Athletics", flags: { dnd5e: { roll: { type: "skill" } } },
+    rolls: [{ total, formula: "1d20 + 2", dice: [{ faces: 20, results: [{ result: die, active: true }] }] }] });
+  const own = () => events.filter(e => e.type === "roll").map(e => [e.roll.id, e.own]);
+  // Foundry runs preCreate on the sending client only (the message has no id yet), then create everywhere.
+  fire("preCreateChatMessage", roll(null, 14, 12));
+  fire("createChatMessage", roll("a", 14, 12));
+  // From the desktop: create only.
+  fire("createChatMessage", roll("b", 9, 7));
+  // The very same numbers rolled at the desktop afterwards are still not this client's: each sent roll counts once.
+  fire("createChatMessage", roll("c", 14, 12));
+  // A card with no roll sent from here (an item's use card) is nothing to match, and matches nothing.
+  fire("preCreateChatMessage", { author: { id: "me" }, rolls: [] });
+  fire("createChatMessage", roll("d", 5, 3));
+  assert.deepEqual(own(), [["a", true], ["b", false], ["c", false], ["d", false]]);
+  // Two sent close together come back in either order.
+  fire("preCreateChatMessage", roll(null, 20, 18));
+  fire("preCreateChatMessage", roll(null, 3, 1));
+  fire("createChatMessage", roll("f", 3, 1));
+  fire("createChatMessage", roll("e", 20, 18));
+  assert.deepEqual(own().slice(4), [["f", true], ["e", true]]);
+  assert.equal(rollPrint({ rolls: [] }), "");
+  assert.equal(rollPrint(roll("x", 14, 12)), rollPrint(roll(null, 14, 12)));
+  assert.notEqual(rollPrint(roll("x", 14, 12)), rollPrint(roll("x", 14, 11)));
+  // The roll as Foundry stores it (text, dice inside "terms") gives the same print as the roll object.
+  const stored = JSON.stringify({ class: "D20Roll", formula: "1d20 + 2", total: 14, terms: [
+    { class: "D20Die", number: 1, faces: 20, results: [{ result: 12, active: true }] }, { class: "OperatorTerm", operator: "+" }, { class: "NumericTerm", number: 2 }] });
+  assert.equal(rollPrint({ rolls: [stored] }), rollPrint(roll("x", 14, 12)));
 });

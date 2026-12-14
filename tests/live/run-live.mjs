@@ -659,14 +659,31 @@ try {
     check("windows: one opened outside an action stays covered", lifted === false);
   });
   await step("result card: a roll made at the desktop raises no card", async () => {
+    // The same user rolls at the desktop while the phone has a roll box open, and again straight after a phone roll.
     await phone.evaluate(() => window.__sheetCompanion?.back?.());
-    await sleep(3000); // well clear of anything asked from the phone
-    const before = await messages();
+    await tab("Skills");
+    await phone.locator(`${ROOT} .page[data-page="skills"] .row.skill .chip`).first().tap();
+    await phone.locator(`${ROOT} .prompt`).waitFor({ state: "visible", timeout: 7000 });
+    let before = await messages();
     await desk.evaluate(() => game.user.character.rollSkill({ skill: "ath" }, { configure: false }));
-    const got = await fresh(before, 1);
-    const strip = await phone.locator(`${ROOT} .result .result-total`).innerText().catch(() => "");
-    check("result card: a roll made at the desktop raises no card", (got.length === 1) && (strip.trim() === String(got[0].total)) && ((await cardNow()) === null),
-      JSON.stringify({ got, strip, card: await cardNow() }));
+    let got = await fresh(before, 1);
+    let strip = await phone.locator(`${ROOT} .result .result-total`).innerText().catch(() => "");
+    check("result card: a roll made at the desktop while the phone's roll box is open raises no card", (got.length === 1) && (strip.trim() === String(got[0].total))
+      && ((await cardNow()) === null) && ((await phone.locator(`${ROOT} .prompt`).count()) === 1), JSON.stringify({ got, strip, card: await cardNow() }));
+    before = await messages();
+    await answer(null);
+    got = await fresh(before, 1);
+    const mine = await cardNow();
+    before = await messages();
+    await desk.evaluate(() => game.user.character.rollSkill({ skill: "ath" }, { configure: false }));
+    const theirs = await fresh(before, 1);
+    strip = await phone.locator(`${ROOT} .result .result-total`).innerText().catch(() => "");
+    const after = await cardNow();
+    check("result card: a roll made at the desktop straight after a phone roll leaves the phone's result up", (got.length === 1) && (theirs.length === 1)
+      && (mine?.total === String(got[0].total)) && (after?.text === mine?.text) && (after?.older.length === 0) && (strip.trim() === String(theirs[0].total)),
+      JSON.stringify({ got, theirs, strip, mine, after }));
+    await phone.locator(`${ROOT} .outcome.show`).tap().catch(() => {});
+    await sleep(300);
   });
   await step("roll privacy: the switch changes this client's roll mode", async () => {
     await tab("More");
