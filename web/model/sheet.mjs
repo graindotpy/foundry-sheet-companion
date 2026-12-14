@@ -43,7 +43,8 @@ function itemRow(item, automation) {
     img: item.img,
     kind: item.type,
     meta: meta.join(", "),
-    toHit: item.toHit || "",
+    // A torch can be swung too, but a to-hit number on a pack item reads as a count. Its panel still has the attack.
+    toHit: ["weapon", "spell", "feat"].includes(item.type) ? (item.toHit || "") : "",
     damage: item.damage || "",
     uses: item.uses ?? null,
     quantity: item.quantity,

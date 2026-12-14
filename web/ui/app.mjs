@@ -261,7 +261,8 @@ export function mount(rootEl, bridge, host, opts = {}) {
     }, 80);
   }, { passive: true });
 
-  css.addEventListener("load", placePager);
+  // Before the stylesheet is in, nothing has a size, so the page and the tab strip are placed again once it is.
+  css.addEventListener("load", () => { placePager(); drawStrip(); });
   const onResize = () => placePager();
   globalThis.addEventListener?.("resize", onResize);
 

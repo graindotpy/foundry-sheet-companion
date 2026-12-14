@@ -286,8 +286,12 @@ try {
         check(`${shotName}: dnd5e's window sits on the screen as a bottom panel`,
           box && (box.x >= -1) && (box.width <= 392) && (box.y + box.height <= 846) && (box.y >= 0), JSON.stringify(box));
       }
-      const preferred = dlg.locator(`button[data-action="${prefer}"]`);
-      const button = (await preferred.count()) ? preferred.first() : dlg.locator('button[type="submit"]').last();
+      // A roll window offers Normal; a use window (cast a spell) has one "use" button; others a plain submit.
+      let button = null;
+      for ( const sel of [`button[data-action="${prefer}"]`, 'button[data-action="use"]', 'button[type="submit"]'] ) {
+        if ( await dlg.locator(sel).count() ) { button = dlg.locator(sel).last(); break; }
+      }
+      button ??= dlg.locator("button.none");
       if ( !answered && shotName ) writeFileSync(join(SHOTS, `${shotName}.html`), await dlg.evaluate(e => e.outerHTML));
       if ( !(await button.count()) ) break;
       if ( !answered && shotName ) {
@@ -295,7 +299,7 @@ try {
         const reach = await dlg.evaluate((el, prefer) => {
           const hit = b => { if ( !b ) return "missing"; const r = b.getBoundingClientRect(); const top = document.elementFromPoint(r.left + (r.width / 2), r.top + (r.height / 2));
             return (top && (top === b || b.contains(top))) ? `ok ${Math.round(r.width)}x${Math.round(r.height)}` : `covered by ${top?.tagName}#${top?.id}`; };
-          return { answer: hit(el.querySelector(`button[data-action="${prefer}"]`) ?? [...el.querySelectorAll('button[type="submit"]')].at(-1)),
+          return { answer: hit(el.querySelector(`button[data-action="${prefer}"]`) ?? el.querySelector('button[data-action="use"]') ?? [...el.querySelectorAll('button[type="submit"]')].at(-1)),
             close: hit(el.querySelector('[data-action="close"]')) };
         }, prefer);
         check(`${shotName}: its buttons can be tapped`, reach.answer.startsWith("ok") && reach.close.startsWith("ok"), JSON.stringify(reach));
@@ -379,7 +383,7 @@ try {
     await closePanel();
     await sleep(500);
     const label = await phone.locator(`${ROOT} .page[data-page="spells"] .slots-label`).first().innerText();
-    check("spell: the phone shows the slot spent", label.includes(`Slots ${left} of`), label);
+    check("spell: the phone shows the slot spent", label.includes(`Slots ${had - 1} of`), label);
     await phone.locator(`${ROOT} .page[data-page="spells"] .pip:not(.on)`).first().tap();
     await sleep(1200);
     check("spell: tapping an empty slot restores it in the game", (await slots()) === had, String(await slots()));
@@ -440,6 +444,7 @@ try {
     check("rest: short rest through dnd5e's own dialog", (answered >= 1) && (got.length >= 1), JSON.stringify(got));
   });
   await step("windows: one opened outside an action stays covered", async () => {
+    await sleep(4500); // windows that open just after an action (the grace time) are lifted on purpose
     const lifted = await phone.evaluate(async () => {
       const app = new foundry.applications.api.DialogV2({ window: { title: "Outside" }, content: "<p>Not ours</p>", buttons: [{ action: "ok", label: "OK" }] });
       await app.render({ force: true });
@@ -468,6 +473,12 @@ try {
     await phone.waitForFunction(() => window.__sheetCompanion?.bridge?.status === "live", null, { timeout: 120000 });
     await sleep(800);
     const snapshot = await phone.evaluate(() => !!localStorage.getItem("sheet-companion.snapshot"));
+    const strip = await phone.evaluate(ROOT => {
+      const el = document.querySelector(ROOT).shadowRoot.querySelector(".tab.on");
+      const r = el?.getBoundingClientRect();
+      return r ? { title: el.textContent, left: Math.round(r.left), right: Math.round(r.right) } : null;
+    }, ROOT);
+    check("connection: after the reload the open page's tab is in view", !!strip && (strip.left >= 0) && (strip.right <= 392), JSON.stringify(strip));
     check("connection: a drop shows offline, then the sheet comes back", /reconnect|lost|loading|last-known/i.test(banner) || banner === "", banner);
     check("last-known sheet is saved on the phone", snapshot);
     check("desktop: still connected at the end", await desk.evaluate(() => game.socket.connected));

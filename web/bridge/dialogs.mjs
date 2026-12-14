@@ -19,7 +19,10 @@ html.sheet-companion-dialog #sheet-companion-scrim { display: block; }
 }
 .${LIFTED} .window-content { max-height: none !important; overflow: visible !important; }
 .${LIFTED} .window-resize-handle, .${LIFTED} .window-resizable-handle { display: none !important; }
-.${LIFTED} .window-header .header-control { min-width: 44px; }
+.${LIFTED} { --checkbox-size: 24px; }
+.${LIFTED} .window-header { gap: 8px !important; padding-inline: 12px 4px !important; }
+.${LIFTED} .window-header .window-title { min-width: 0 !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; }
+.${LIFTED} .window-header .header-control { flex: 0 0 44px !important; width: 44px !important; min-width: 44px; }
 .${LIFTED} button, .${LIFTED} select, .${LIFTED} input:not([type="checkbox"]):not([type="radio"]) { min-height: 44px; font-size: 16px; }
 `;
 

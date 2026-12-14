@@ -4,7 +4,7 @@
  * It proves the wiring (loader -> main -> join/boot -> sheet), not dnd5e behaviour.   node tools/smoke.mjs
  */
 import { createRequire } from "node:module";
-import { createServer } from "node:http";
+import { startFakeGame } from "./fake-game.mjs";
 import { readFileSync, existsSync } from "node:fs";
 import { extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,55 +14,9 @@ const REPO = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const WEB = join(REPO, "web");
 const TYPES = { ".mjs": "text/javascript", ".js": "text/javascript", ".css": "text/css" };
 
-const JOIN = `<!doctype html><html><head><title>join</title></head><body><form id="join-game">
-<select name="userid"><option value=""></option><option value="u1" disabled>Akra</option><option value="u2">Other</option></select>
-<input name="password" type="password"><button name="join">Join</button></form></body></html>`;
-// Foundry's game page fixes <body> in place, which makes it a layer of its own: the sheet and dnd5e's windows must share it.
-const GAME = `<!doctype html><html><head><title>game</title><style>body { position: fixed; inset: 0; margin: 0; }</style></head><body><div id="interface">Foundry UI</div>
-<script type="module">
-import { fakeActor, CONFIG_DND5E } from "/fixtures/fake-actor.mjs";
-const actor = fakeActor();
-actor.type = "character"; actor.isOwner = true;
-const items = actor.items; actor.items = Object.assign(items, { get: id => items.find(i => i.id === id) });
-const ask = () => new Promise(done => {
-  const win = document.createElement("dialog");
-  win.className = "application dnd5e2 roll-configuration";
-  win.style.cssText = "z-index: 101; width: 390px; left: 0; top: 240px; position: absolute;";
-  win.innerHTML = '<button type="submit" data-action="normal">Normal</button>';
-  win.querySelector("button").addEventListener("click", () => { win.remove(); done(); });
-  document.body.appendChild(win);
-  win.show();
-});
-actor.rollSkill = async (config, dialog) => { if ( dialog?.configure !== false ) await ask(); window.rolled = (window.rolled ?? 0) + 1; hooks.createChatMessage?.forEach(fn => fn({ id: "m" + window.rolled, author: { id: "u1" }, flavor: "Skill check",
-  flags: { dnd5e: { roll: { type: "skill" } } }, rolls: [{ total: 14, formula: "1d20 + 2", dice: [{ faces: 20, results: [{ result: 12, active: true }] }] }] })); };
-actor.update = async changes => { Object.entries(changes).forEach(([k, v]) => { if ( k === "system.attributes.hp.value" ) actor.system.attributes.hp.value = v; if ( k === "system.attributes.hp.temp" ) actor.system.attributes.hp.temp = v ?? 0; }); hooks.updateActor?.forEach(fn => fn(actor)); };
-actor.challengeConcentration = async () => {};
-const hooks = {};
-window.Hooks = { on: (n, fn) => (hooks[n] ??= []).push(fn) };
-window.CONFIG = { DND5E: CONFIG_DND5E };
-window.CONST = { DICE_ROLL_MODES: { PUBLIC: "publicroll", PRIVATE: "gmroll", BLIND: "blindroll", SELF: "selfroll" } };
-window.ui = { notifications: { notify() {} } };
-const listeners = { modifyDocument: [() => {}] };
-window.game = {
-  version: "13.351", system: { id: "dnd5e", version: "5.3.3" }, user: { id: "u1", character: actor },
-  users: { contents: [{ id: "u1" }, { id: "gm", isGM: true, active: true }] },
-  actors: { filter: fn => [actor].filter(fn) }, modules: { filter: () => [] },
-  settings: { get: (ns, key) => key === "rollMode" ? "publicroll" : false, set: async () => {} },
-  socket: { listeners: n => [...(listeners[n] ?? [])], off: n => { listeners[n] = []; }, on: (n, fn) => (listeners[n] ??= []).push(fn), io: { on() {} } },
-  i18n: { localize: s => s, format: s => s }
-};
-setTimeout(() => { window.game.ready = true; }, 400);
-</script></body></html>`;
+const game = await startFakeGame();
 
-const server = createServer((req, res) => {
-  const path = new URL(req.url, "http://x").pathname;
-  if ( path === "/join" ) { res.writeHead(200, { "content-type": "text/html" }); return res.end(JOIN); }
-  if ( path === "/game" ) { res.writeHead(200, { "content-type": "text/html" }); return res.end(GAME); }
-  if ( path.startsWith("/fixtures/") ) { res.writeHead(200, { "content-type": "text/javascript" }); return res.end(readFileSync(join(REPO, "tests", path))); }
-  res.writeHead(404); res.end();
-}).listen(0, "127.0.0.1");
-await new Promise(r => server.once("listening", r));
-const base = `http://127.0.0.1:${server.address().port}`;
+const base = game.base;
 const results = [];
 const check = (name, ok, detail = "") => { results.push(ok); console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `  ${detail}` : ""}`); };
 
@@ -121,7 +75,7 @@ try {
   check("no page errors", errors.length === 0, errors.join(" | ").slice(0, 600));
 } finally {
   await browser.close();
-  server.close();
+  await game.close();
 }
 console.log(`${results.filter(Boolean).length}/${results.length} smoke checks passed`);
 process.exitCode = results.every(Boolean) ? 0 : 1;
