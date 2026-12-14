@@ -122,6 +122,8 @@ export const READ_ONLY = new Set(["describeItem"]);
 
 /**
  * Actions that read a number from the character and write a new one. Two of these sent close together must run one
- * after the other, or the second would start from the value the first is still changing.
+ * after the other, or the second would start from the value the first is still changing. Switching character waits
+ * in the same line, so a change that was sent for one character can never land on the next.
  */
-export const SERIAL = new Set(["applyHp", "setSlots", "setItemUses", "setItemQuantity", "setEquipped", "toggleInspiration"]);
+export const SERIAL = new Set(["applyHp", "setSlots", "setItemUses", "setItemQuantity", "setEquipped", "toggleInspiration",
+  "chooseCharacter"]);

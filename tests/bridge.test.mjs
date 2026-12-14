@@ -296,3 +296,36 @@ test("a failed change does not hold up the next one", async () => {
   assert.equal(b.ok, true);
   assert.equal(actor.system.attributes.hp.value, 25);
 });
+
+test("the same change sent twice is applied twice, in order", async () => {
+  const { bridge, actor } = started({ concentrating: false });
+  actor.update = async changes => { await sleep(10); actor.system.attributes.hp.value = changes["system.attributes.hp.value"]; };
+  actor.system.attributes.hp.value = 30;
+  actor.system.attributes.hp.temp = 0;
+  const done = await Promise.all([bridge.act("applyHp", { mode: "damage", amount: 3 }), bridge.act("applyHp", { mode: "damage", amount: 3 })]);
+  assert.ok(done.every(r => r.ok));
+  assert.equal(actor.system.attributes.hp.value, 24);
+});
+
+test("switching character waits for changes already sent, so they land on the character they were meant for", async () => {
+  const { bridge, env } = started({ concentrating: false });
+  const a = env.getActor();
+  const b = { ...a, system: structuredClone(a.system), update: async () => {} };
+  let current = a;
+  env.getActor = () => current;
+  env.chooseCharacter = () => { current = b; };
+  a.update = async changes => { await sleep(15); a.system.attributes.hp.value = changes["system.attributes.hp.value"]; };
+  a.system.attributes.hp.value = 30;
+  a.system.attributes.hp.temp = 0;
+  b.system.attributes.hp.value = 30;
+  b.system.attributes.hp.temp = 0;
+  b.update = async changes => { b.system.attributes.hp.value = changes["system.attributes.hp.value"]; };
+  await Promise.all([
+    bridge.act("applyHp", { mode: "damage", amount: 3 }),
+    bridge.act("applyHp", { mode: "damage", amount: 5 }),
+    bridge.act("chooseCharacter", { actorId: "b" })
+  ]);
+  assert.equal(a.system.attributes.hp.value, 22);
+  assert.equal(b.system.attributes.hp.value, 30);
+  assert.equal(current, b);
+});

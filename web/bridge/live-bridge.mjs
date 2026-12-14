@@ -114,7 +114,7 @@ export class LiveBridge {
 
   /**
    * Run one of the actions in bridge/actions.mjs.
-   * The same request tapped twice while the first is still running is ignored.
+   * The same roll tapped twice while the first is still running is ignored; writes queue (see SERIAL).
    * @returns {Promise<{ok:true,data?:any}|{ok:false,error:string}>}
    */
   async act(name, args = {}) {
@@ -126,7 +126,8 @@ export class LiveBridge {
     if ( typeof fn !== "function" ) return { ok: false, error: `Unknown action "${name}".` };
     const readOnly = READ_ONLY.has(name);
     const key = `${name}:${JSON.stringify(args)}`;
-    if ( this._pending.has(key) ) return { ok: false, error: "Already in progress." };
+    // A roll tapped twice is one roll. Queued writes are each meant ("3 damage" twice is 6), so they all run.
+    if ( !SERIAL.has(name) && this._pending.has(key) ) return { ok: false, error: "Already in progress." };
     this._pending.add(key);
     if ( !readOnly ) this.env.actionStart?.(name);
     try {
