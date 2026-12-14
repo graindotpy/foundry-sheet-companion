@@ -20,6 +20,7 @@ const PAGE_KEY = "sheet-companion.page";
 export function mount(rootEl, bridge, host, opts = {}) {
   const shadow = rootEl.shadowRoot ?? rootEl.attachShadow({ mode: "open" });
   shadow.replaceChildren();
+  rootEl.classList.toggle("native", !!host.native);
   const css = h("link", { rel: "stylesheet", href: new URL("./styles.css", import.meta.url).href });
   const headEl = h("header", { class: "head" });
   const bannerEl = h("div", { class: "banner", role: "status" });

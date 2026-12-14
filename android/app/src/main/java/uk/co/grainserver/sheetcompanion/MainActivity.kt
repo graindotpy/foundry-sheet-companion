@@ -17,6 +17,7 @@ import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
@@ -102,7 +103,8 @@ class MainActivity : Activity() {
                     insets.systemWindowInsetRight, insets.systemWindowInsetBottom
                 )
             }
-            insets
+            // The bars are dealt with here, once. Passing them on would let the pages allow for them a second time.
+            if (Build.VERSION.SDK_INT >= 30) WindowInsets.CONSUMED else @Suppress("DEPRECATION") insets.consumeSystemWindowInsets()
         }
 
         setUpGameView()
@@ -133,6 +135,8 @@ class MainActivity : Activity() {
     private fun onGameState(state: String) {
         if (!gameUp) return
         addLog("app", "Game page: $state")
+        // The keyboard used for the password must not stay up over the sheet once the game page has taken over.
+        if (state == "loading" || state == "live") hideKeyboard()
         when (state) {
             "join", "loading", "live", "other" -> local.visibility = View.GONE
             "closed" -> fail(getString(R.string.error_closed))
@@ -156,6 +160,11 @@ class MainActivity : Activity() {
         } else {
             showLocal("?state=disconnected")
         }
+    }
+
+    private fun hideKeyboard() {
+        val keyboard = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+        keyboard.hideSoftInputFromWindow(root.windowToken, 0)
     }
 
     private fun blankGame() {

@@ -16,6 +16,10 @@
   --sans: Roboto, "Noto Sans", system-ui, sans-serif;
   --tight: "Roboto Condensed", "Noto Sans Condensed", "Arial Narrow", var(--sans);
   all: initial;
+  /* Room for the phone's status and navigation bars. The Android app already keeps its pages clear of them, so
+     there (class "native", set in app.mjs) the sheet adds none of its own. */
+  --inset-top: env(safe-area-inset-top, 0px);
+  --inset-bottom: env(safe-area-inset-bottom, 0px);
   position: fixed;
   inset: 0;
   z-index: 2147483000;
@@ -24,6 +28,8 @@
   color: var(--ink);
   -webkit-text-size-adjust: 100%;
 }
+
+:host(.native) { --inset-top: 0px; --inset-bottom: 0px; }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 h1, h2, p, dl, dd, dt, ol { margin: 0; padding: 0; }
@@ -37,8 +43,8 @@ button[aria-busy="true"] { opacity: 0.6; }
   display: grid;
   grid-template-rows: auto auto auto minmax(0, 1fr) auto;
   background: var(--night);
-  padding-top: env(safe-area-inset-top, 0);
-  padding-bottom: env(safe-area-inset-bottom, 0);
+  padding-top: var(--inset-top);
+  padding-bottom: var(--inset-bottom);
   position: relative;
   overflow: hidden;
   user-select: none;
@@ -169,14 +175,14 @@ h2 { font: 700 15px/1.2 var(--serif); color: var(--muted); padding-bottom: 6px; 
 .roll-total { font-size: 24px; }
 
 /* Toast */
-.toast { position: absolute; left: 16px; right: 16px; top: calc(env(safe-area-inset-top, 0px) + 10px); z-index: 5; padding: 12px 14px; border-radius: 10px; background: var(--ink); color: var(--night); font-size: 15px; transform: translateY(-160%); transition: transform 0.18s ease-out; pointer-events: none; }
-.toast.show { transform: none; }
+.toast { position: absolute; left: 16px; right: 16px; top: calc(var(--inset-top) + 10px); z-index: 5; padding: 12px 14px; border-radius: 10px; background: var(--ink); color: var(--night); font-size: 15px; transform: translateY(-12px); opacity: 0; visibility: hidden; transition: transform 0.18s ease-out, opacity 0.18s ease-out, visibility 0s 0.18s; pointer-events: none; }
+.toast.show { transform: none; opacity: 1; visibility: visible; transition: transform 0.18s ease-out, opacity 0.18s ease-out; }
 .toast.error { background: var(--harm); color: #fff; }
 .toast.warn { background: var(--brass); color: var(--brass-ink); }
 
 /* Bottom panel */
 .scrim { position: absolute; inset: 0; background: rgba(10, 12, 24, 0.6); opacity: 0; pointer-events: none; transition: opacity 0.15s; z-index: 3; }
-.panel { position: absolute; left: 0; right: 0; bottom: 0; z-index: 4; max-height: 86%; overflow-y: auto; overscroll-behavior: contain; background: var(--night); border-top: 2px solid var(--brass); border-radius: 16px 16px 0 0; padding: 8px 16px calc(20px + env(safe-area-inset-bottom, 0px)); transform: translateY(105%); transition: transform 0.18s ease-out; }
+.panel { position: absolute; left: 0; right: 0; bottom: 0; z-index: 4; max-height: 86%; overflow-y: auto; overscroll-behavior: contain; background: var(--night); border-top: 2px solid var(--brass); border-radius: 16px 16px 0 0; padding: 8px 16px calc(20px + var(--inset-bottom)); transform: translateY(105%); transition: transform 0.18s ease-out; }
 .panel-open .scrim { opacity: 1; pointer-events: auto; }
 .panel-open .panel { transform: none; }
 .panel-close { display: block; margin-left: auto; min-height: 40px; padding: 0 4px; color: var(--muted); font-size: 14px; }
