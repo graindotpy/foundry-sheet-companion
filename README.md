@@ -14,6 +14,10 @@ roll automation modules.
 2. Open the file. Android asks once to allow installs from your browser; allow it, then install.
 3. Open Sheet Companion, type the address you use for the game in a browser, and log in as you do on the desktop.
 
+If the address asks for a username and password of its own before it shows the game (a web server guarding it,
+not Foundry), the app asks for them the way a browser does. Leave "Remember on this phone" ticked and it asks only
+once; changing the game address forgets them. Your Foundry password is never kept.
+
 Needs Android 8 or newer with an up-to-date Android System WebView (Foundry 13 wants Chrome 132 or newer).
 
 ## Using it
@@ -79,8 +83,9 @@ docs/           the plan
 - `node tests/live/run-live.mjs sc1` runs the live test against a private Foundry instance made with
   FoundryKeeper's `fk-live` tool: a real player logged in on a desktop page and a phone-sized page at once.
 - `cd android && ./gradlew assembleDebug` builds a debug APK (JDK 17 or newer and the Android SDK). CI builds the
-  same on every pull request and keeps it with the run as the `sheet-companion-debug` artifact. A debug build is
-  signed with a throwaway key, so uninstall it before installing a release.
+  same on every pull request and keeps it with the run as the `sheet-companion-debug` artifact. A debug build has
+  its own id and name ("Sheet Companion test"), so it installs beside the released app. Each CI run signs it with
+  a new throwaway key, so uninstall one test build before installing another.
 - Web view debugging is on: with USB debugging enabled, `chrome://inspect` on a computer shows both views.
 
 ## Releases

@@ -41,7 +41,14 @@ android {
     }
 
     buildTypes {
+        debug {
+            // A test build installs beside the released app (its own id and name) instead of needing it removed.
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-test"
+            resValue("string", "app_label", "Sheet Companion test")
+        }
         release {
+            resValue("string", "app_label", "Sheet Companion")
             isMinifyEnabled = false
             // Without the signing secrets (a local build) the release is signed with the debug key so it still installs.
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
