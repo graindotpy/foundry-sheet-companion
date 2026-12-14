@@ -78,6 +78,7 @@ const check = (name, ok, detail = "") => {
 const info = (name, detail) => console.log(`INFO  ${name}  ${detail}`);
 
 let browser;
+let cleanFixture;
 try {
   fk("start", NAME);
   mkdirSync(SHOTS, { recursive: true });
@@ -92,7 +93,7 @@ try {
   await gm.click('button[name="join"]');
   await gm.waitForFunction(() => window.game?.ready === true, null, { timeout: 120000 });
 
-  const cleanFixture = () => gm.evaluate(async ({ PLAYER }) => {
+  cleanFixture = () => gm.evaluate(async ({ PLAYER }) => {
     const user = game.users.find(u => u.name === PLAYER);
     if ( user ) {
       const mine = game.messages.filter(m => m.author?.id === user.id).map(m => m.id);
@@ -145,7 +146,7 @@ try {
   const plainCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const plain = await plainCtx.newPage();
   await plain.goto(`${URL_}/join`);
-  await plain.waitForSelector('select[name="userid"] option');
+  await plain.waitForSelector('select[name="userid"] option', { state: "attached" });
   await sleep(1500);
   const greyed = await plain.evaluate(PLAYER => [...document.querySelectorAll('select[name="userid"] option')].find(o => o.textContent.trim() === PLAYER)?.disabled, PLAYER);
   info("plain join page: connected user greyed out by Foundry", String(greyed));
@@ -182,7 +183,7 @@ try {
 
   await step("phone: join with the user greyed out", async () => {
     await phone.goto(`${URL_}/join`);
-    await phone.waitForSelector('select[name="userid"] option');
+    await phone.waitForSelector('select[name="userid"] option', { state: "attached" });
     await sleep(1500);
     await shot("join-phone");
     writeFileSync(join(SHOTS, "join-phone.html"), await phone.content());
@@ -190,6 +191,17 @@ try {
     check("phone: the connected user is selectable on the join page", enabled);
     const wide = await phone.evaluate(() => document.documentElement.scrollWidth);
     check("phone: join page fits the screen width", wide <= 400, `scrollWidth ${wide}`);
+    const covered = await phone.evaluate(() => ['select[name="userid"]', 'input[name="password"]', 'button[name="join"]'].filter(sel => {
+      const el = document.querySelector(sel);
+      if ( !el ) return true;
+      el.scrollIntoView({ block: "center" });
+      const r = el.getBoundingClientRect();
+      const top = document.elementFromPoint(r.left + (r.width / 2), r.top + (r.height / 2));
+      return !(top && (top === el || el.contains(top)));
+    }));
+    check("phone: nothing covers the join form", covered.length === 0, covered.join(", "));
+    const title = await phone.evaluate(() => { const r = document.querySelector("#main-header h1")?.getBoundingClientRect(); return r ? Math.round(r.top + window.scrollY) : null; });
+    info("join page: top of the world title (px from the page top)", String(title));
     await phone.selectOption('select[name="userid"]', { label: PLAYER });
     await phone.fill('input[name="password"]', PASSWORD);
     await phone.locator('button[name="join"]').tap();
@@ -208,6 +220,9 @@ try {
   console.log("versions", JSON.stringify({ foundry: state.foundry, dnd5e: state.dnd5e, modules: fixture.modules }));
   check("phone: no map is drawn", (state.noCanvas === true) && !state.canvasReady, JSON.stringify({ noCanvas: state.noCanvas, canvasReady: state.canvasReady }));
   check("phone: same-user guard installed", state.guarded === true);
+  const leaks = await phone.evaluate(() => [[195, 40], [195, 300], [40, 600], [350, 800]].map(([x, y]) => document.elementFromPoint(x, y))
+    .filter(el => el?.id !== "sheet-companion-root").map(el => `${el?.tagName}#${el?.id}.${el?.className}`.slice(0, 80)));
+  check("phone: the sheet covers Foundry's own screen", leaks.length === 0, leaks.join(" | "));
   check("sheet: name, HP and AC match the game", (state.name === HERO) && (state.hp === fixture.hp) && (state.ac === fixture.ac),
     JSON.stringify({ name: state.name, hp: state.hp, ac: state.ac }));
 
@@ -435,10 +450,11 @@ try {
   info("desktop console errors (doubles seen by the unpatched client)", `${deskErrors.length}: ${deskErrors.slice(0, 6).join(" | ").slice(0, 900)}`);
   if ( results.some(r => !r.ok) ) console.log(`phone console tail:\n${phoneLog.slice(-40).join("\n")}`);
 
-  await cleanFixture().catch(e => console.error(`cleanup: ${e.message}`));
 } catch (e) {
   check("run completed", false, String(e.stack ?? e).split("\n").slice(0, 3).join(" "));
 } finally {
+  // The test user and hero go even when a step crashed, so nothing is left in the world copy.
+  await cleanFixture?.().catch(e => console.error(`cleanup: ${e.message}`));
   await browser?.close().catch(() => {});
 }
 
