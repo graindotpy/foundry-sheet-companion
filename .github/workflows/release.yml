@@ -1,0 +1,69 @@
+name: Release
+# Every push to main (a merged PR) publishes a new GitHub release with the signed app, sheet-companion.apk.
+# Version = MAJOR.MINOR from android/version.txt + this workflow's run number as the patch, so it always goes
+# up. The app checks the latest release when it starts and offers the download on its More page.
+#
+# The app is signed with the key in the SIGNING_KEYSTORE_B64 secret (a base64 PKCS12 file, see README,
+# "Releases"). Android only installs an update over an app signed with the same key, so that secret must not
+# change. The key is the secret; the password and alias below only open the file and are not.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Test
+        run: |
+          npm test
+          npm run check
+      - name: Signing key
+        env:
+          SIGNING_KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$SIGNING_KEYSTORE_B64" ]; then
+            echo "::error::The SIGNING_KEYSTORE_B64 secret is missing, so the app can't be signed. See README, Releases."
+            exit 1
+          fi
+          printf '%s' "$SIGNING_KEYSTORE_B64" | tr -d ' \r\n' | base64 --decode > "$RUNNER_TEMP/signing.p12"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build the signed app
+        id: build
+        working-directory: android
+        env:
+          SIGNING_KEYSTORE_FILE: ${{ runner.temp }}/signing.p12
+          SIGNING_STORE_PASSWORD: sheet-companion
+          SIGNING_KEY_ALIAS: sheet-companion
+          SIGNING_KEY_PASSWORD: sheet-companion
+        run: |
+          VERSION="$(tr -d '[:space:]' < version.txt).${GITHUB_RUN_NUMBER}"
+          VERSION_NAME="$VERSION" VERSION_CODE="$GITHUB_RUN_NUMBER" ./gradlew assembleRelease --console=plain
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/sheet-companion.apk"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - name: Check the signature
+        run: |
+          rm -f "$RUNNER_TEMP/signing.p12"
+          APKSIGNER="$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
+          "$APKSIGNER" verify --print-certs sheet-companion.apk | grep -v "^WARNING"
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.build.outputs.version }}
+          name: v${{ steps.build.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          make_latest: true
+          generate_release_notes: true
+          files: sheet-companion.apk

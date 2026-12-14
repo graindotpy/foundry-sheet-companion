@@ -1,0 +1,11 @@
+{
+  "name": "foundry-sheet-companion",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "check": "node tools/check.mjs",
+    "preview": "node tools/preview.mjs",
+    "live": "node tests/live/run-live.mjs"
+  }
+}

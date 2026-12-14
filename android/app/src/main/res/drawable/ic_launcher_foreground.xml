@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A brass d20 seen face on: the same hexagon the sheet uses for anything you can roll. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#E0B050"
+        android:pathData="M54,28 L76.5,41 L76.5,67 L54,80 L31.5,67 L31.5,41 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#2A2110"
+        android:strokeWidth="2.2"
+        android:strokeLineJoin="round"
+        android:pathData="M54,28 L66,60 L42,60 Z M42,60 L31.5,41 M66,60 L76.5,41 M42,60 L54,80 L66,60 M42,60 L31.5,67 M66,60 L76.5,67" />
+</vector>
