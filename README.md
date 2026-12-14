@@ -29,8 +29,8 @@ Needs Android 8 or newer with an up-to-date Android System WebView (Foundry 13 w
 - Your user is greyed out on Foundry's join page while it is connected elsewhere. The app makes it selectable
   again on the phone. If you open the desktop second and find yourself greyed out there, tap More, Disconnect
   on the phone, log in on the desktop, then reconnect the phone.
-- The app lets go of the game after two minutes in the background and reconnects when you come back. While it
-  loads you see the last sheet it knew, marked as not live.
+- The app lets go of the game a few seconds after it leaves the screen (Android would freeze it anyway) and
+  reconnects when you come back. While it loads you see the last sheet it knew, marked as not live.
 
 ## Updating
 

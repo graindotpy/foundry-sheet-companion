@@ -75,5 +75,17 @@ export async function bootGame(host) {
   // A dropped connection can miss changes, so once it is back the game is reloaded to be sure of the sheet.
   game.socket.on("disconnect", () => bridge.setStatus("offline"));
   game.socket.io?.on?.("reconnect", () => location.reload());
+  quietFoundry();
   host.gameState("live");
+}
+
+/**
+ * Foundry's own screen is hidden behind the sheet, but it still takes the keyboard focus (the chat box, on load),
+ * which would open the phone's keyboard over the sheet. Its interface is switched off for input; the windows dnd5e
+ * opens for a roll live outside it and are untouched.
+ */
+function quietFoundry() {
+  for ( const el of document.querySelectorAll("#interface, #sidebar, #chat-notifications") ) el.inert = true;
+  const active = document.activeElement;
+  if ( active && (active !== document.body) && !active.closest?.(".sheet-companion-lifted, #sheet-companion-root") ) active.blur?.();
 }

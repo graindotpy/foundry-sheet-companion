@@ -152,7 +152,7 @@ class MainActivity : Activity() {
 
     /** Leave the game, so the login is free for the desktop's join page. */
     private fun releaseGame(inBackground: Boolean) {
-        addLog("app", if (inBackground) "Left the game after a while in the background" else "Disconnected")
+        addLog("app", if (inBackground) "Left the game: the app is in the background" else "Disconnected")
         blankGame()
         if (inBackground) {
             releasedInBackground = true
@@ -347,6 +347,9 @@ class MainActivity : Activity() {
 
         /** Only the app's own setup page may name a game. The game's pages may only forget it ("Change game"). */
         @JavascriptInterface
+        fun getLastServerUrl(): String = prefs.getString("lastServerUrl", "").orEmpty()
+
+        @JavascriptInterface
         fun setServerUrl(url: String) {
             if (url.isEmpty()) saveServerUrl("")
             else if (!fromGame && (url.startsWith("http://") || url.startsWith("https://"))) saveServerUrl(url.trimEnd('/'))
@@ -396,8 +399,11 @@ class MainActivity : Activity() {
     private fun serverUrl(): String = prefs.getString("serverUrl", "").orEmpty()
 
     private fun saveServerUrl(url: String) {
-        if (url != serverUrl()) snapshotFile().delete() // the last-known sheet belongs to the old game
-        prefs.edit().putString("serverUrl", url).apply()
+        val old = serverUrl()
+        if (url != old) snapshotFile().delete() // the last-known sheet belongs to the old game
+        val edit = prefs.edit().putString("serverUrl", url)
+        if (old.isNotEmpty()) edit.putString("lastServerUrl", old) // offered again on the setup page
+        edit.apply()
     }
 
     private fun snapshotFile() = File(filesDir, "snapshot.json")
@@ -435,7 +441,7 @@ class MainActivity : Activity() {
         super.onStop()
         CookieManager.getInstance().flush()
         stoppedAt = SystemClock.elapsedRealtime()
-        // Don't hold the login from a pocket: let go of the game after a while in the background.
+        // Don't hold the login from a pocket: let go of the game shortly after the app leaves the screen.
         if (gameUp) ui.postDelayed(releaseWhenIdle, IDLE_MS)
     }
 
@@ -497,7 +503,11 @@ class MainActivity : Activity() {
         private const val SHEET_PATH = "/__sheet_companion__/"
         private const val RELEASE_API = "https://api.github.com/repos/graindotpy/foundry-sheet-companion/releases/latest"
         private const val APK_NAME = "sheet-companion.apk"
-        private const val IDLE_MS = 120_000L
+        /**
+         * How long the game is kept after the app leaves the screen. Android freezes a background app within about
+         * ten seconds, and a frozen app can neither run a timer nor close its connection, so this has to be short.
+         */
+        private const val IDLE_MS = 5_000L
         private const val MAX_LOG_LINES = 300
         private const val MAX_SNAPSHOT = 4_000_000
         private const val MAX_CRASHES = 3

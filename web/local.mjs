@@ -31,7 +31,7 @@ function showSetup({ title, text, error, canRetry, retryLabel, notice } = {}) {
   errorEl.textContent = error ?? "";
   retry.hidden = !canRetry;
   retry.textContent = retryLabel ?? "Try again";
-  input.value = host.getServerUrl() || input.value;
+  input.value = host.getServerUrl() || input.value || host.getLastServerUrl?.() || "";
 }
 
 function showSnapshot() {
