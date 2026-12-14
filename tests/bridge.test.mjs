@@ -259,3 +259,40 @@ test("same-user guard: a desktop change is seen here as someone else's, everythi
   assert.deepEqual(seen, ["gm2", "p2"]);
   assert.equal(installGuard({ socket: { listeners: () => [] }, getUsers: () => users, userId: "me" }), false);
 });
+
+test("two changes sent close together are applied one after the other, not over each other", async () => {
+  const { bridge, actor } = started({ concentrating: false });
+  // A slow connection: each write lands 20 ms after it was sent.
+  actor.update = async changes => {
+    await sleep(20);
+    actor.system.attributes.hp.value = changes["system.attributes.hp.value"];
+    actor.system.attributes.hp.temp = changes["system.attributes.hp.temp"] ?? 0;
+  };
+  actor.system.attributes.hp.value = 30;
+  actor.system.attributes.hp.temp = 0;
+  const [a, b] = await Promise.all([
+    bridge.act("applyHp", { mode: "damage", amount: 3 }),
+    bridge.act("applyHp", { mode: "damage", amount: 5 })
+  ]);
+  assert.ok(a.ok && b.ok);
+  assert.equal(actor.system.attributes.hp.value, 22);
+});
+
+test("a failed change does not hold up the next one", async () => {
+  const { bridge, actor } = started({ concentrating: false });
+  let fail = true;
+  actor.update = async changes => {
+    await sleep(5);
+    if ( fail ) { fail = false; throw new Error("The game refused the change."); }
+    actor.system.attributes.hp.value = changes["system.attributes.hp.value"];
+  };
+  actor.system.attributes.hp.value = 30;
+  actor.system.attributes.hp.temp = 0;
+  const [a, b] = await Promise.all([
+    bridge.act("applyHp", { mode: "damage", amount: 3 }),
+    bridge.act("applyHp", { mode: "damage", amount: 5 })
+  ]);
+  assert.equal(a.ok, false);
+  assert.equal(b.ok, true);
+  assert.equal(actor.system.attributes.hp.value, 25);
+});

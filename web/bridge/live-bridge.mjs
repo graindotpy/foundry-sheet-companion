@@ -6,7 +6,7 @@
  *        toolLabel(key), enrich(html, item), concentrationDisabled(), actionStart(name), actionEnd(name) }
  */
 import { extractSheet, list } from "./extract.mjs";
-import { createActions, READ_ONLY } from "./actions.mjs";
+import { createActions, READ_ONLY, SERIAL } from "./actions.mjs";
 import { summariseMessage } from "../model/rolls.mjs";
 
 const NOT_LIVE = "Not connected to the game yet.";
@@ -40,6 +40,7 @@ export class LiveBridge {
     this.actions = createActions(env);
     this._subs = new Set();
     this._pending = new Set();
+    this._writes = Promise.resolve();
     this._timer = null;
   }
 
@@ -129,7 +130,9 @@ export class LiveBridge {
     this._pending.add(key);
     if ( !readOnly ) this.env.actionStart?.(name);
     try {
-      const data = await fn(args ?? {});
+      const run = () => fn(args ?? {});
+      // Writes queue behind each other (see SERIAL); a failed one doesn't hold up the next.
+      const data = await (SERIAL.has(name) ? (this._writes = this._writes.then(run, run)) : run());
       return { ok: true, data: readOnly ? data : undefined };
     } catch (err) {
       const error = err?.message ?? String(err);

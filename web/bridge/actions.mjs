@@ -119,3 +119,9 @@ export function createActions(env) {
 
 /** Actions that only read, so they may run while something else is in progress. */
 export const READ_ONLY = new Set(["describeItem"]);
+
+/**
+ * Actions that read a number from the character and write a new one. Two of these sent close together must run one
+ * after the other, or the second would start from the value the first is still changing.
+ */
+export const SERIAL = new Set(["applyHp", "setSlots", "setItemUses", "setItemQuantity", "setEquipped", "toggleInspiration"]);
