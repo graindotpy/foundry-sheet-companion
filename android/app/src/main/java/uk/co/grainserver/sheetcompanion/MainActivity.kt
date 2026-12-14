@@ -296,8 +296,11 @@ class MainActivity : Activity() {
 
     /** The system killed the page's process (usually for memory). Build the screen again instead of crashing. */
     private fun rebuildAfterCrash(): Boolean {
-        addLog("app", "The page's process stopped. Starting again.")
-        ui.post { recreate() }
+        val now = SystemClock.elapsedRealtime()
+        recentCrashes.removeAll { now - it > CRASH_WINDOW_MS }
+        recentCrashes.add(now)
+        // A page that dies again and again can't be fixed by trying harder: close rather than spin in a pocket.
+        ui.post { if (recentCrashes.size > MAX_CRASHES) finish() else recreate() }
         return true
     }
 
@@ -488,6 +491,9 @@ class MainActivity : Activity() {
         private const val IDLE_MS = 120_000L
         private const val MAX_LOG_LINES = 300
         private const val MAX_SNAPSHOT = 4_000_000
+        private const val MAX_CRASHES = 3
+        private const val CRASH_WINDOW_MS = 60_000L
+        private val recentCrashes = mutableListOf<Long>()
 
         private val TYPES = mapOf(
             "mjs" to "text/javascript", "js" to "text/javascript", "css" to "text/css", "html" to "text/html",
