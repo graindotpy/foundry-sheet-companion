@@ -79,10 +79,10 @@ try {
     }
     throw new Error(`Timed out waiting for ${what}`);
   };
-  /** Which web view is in front, from the activity's own view list ("V" visible, "G" gone). The local one is added last. */
+  /** Which web view is in front, from the activity's own view list (flags start "V" visible or "G" gone). The local one is added last. */
   const front = () => {
-    const views = adb("shell", "dumpsys", "activity", "top").split("\n").filter(l => /android\.webkit\.WebView\{/.test(l));
-    const localGone = / G\./.test(views.at(-1) ?? "");
+    const views = adb("shell", "dumpsys", "activity", `${PKG}/.MainActivity`).split("\n").filter(l => /android\.webkit\.WebView\{/.test(l));
+    const localGone = /WebView\{[0-9a-f]+ G/.test(views.at(-1) ?? "");
     return views.length < 2 ? `unknown (${views.length} views)` : (localGone ? "game" : "local");
   };
 
@@ -156,7 +156,8 @@ try {
   await shot("4-restart");
 
   /* ---------- disconnect and reconnect ---------- */
-  await again.evaluate(() => globalThis.SheetCompanionHost.disconnect());
+  // The app closes the game page in answer, so the call may never return.
+  await again.evaluate(() => globalThis.SheetCompanionHost.disconnect()).catch(() => {});
   const local2 = await until("the disconnected page", async () => { const l = (await pages()).local; return l && l.url().includes("state=disconnected") ? l : null; });
   await local2.waitForSelector("#setup.show.notice");
   check("disconnect: the app leaves the game and says so", (front() === "local") && (await local2.locator("#setup-title").innerText()) === "Disconnected");
@@ -168,7 +169,7 @@ try {
 
   /* ---------- the game goes away ---------- */
   await game.close();
-  await back.evaluate(() => globalThis.SheetCompanionHost.reload());
+  await back.evaluate(() => globalThis.SheetCompanionHost.reload()).catch(() => {});
   const local3 = await until("the error page", async () => { const l = (await pages()).local; return l && l.url().includes("state=error") ? l : null; }, 90000);
   await local3.waitForSelector("#setup.show");
   const reason = await local3.locator("#setup-error").innerText();

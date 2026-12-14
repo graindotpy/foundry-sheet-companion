@@ -263,7 +263,13 @@ export function mount(rootEl, bridge, host, opts = {}) {
   }, { passive: true });
 
   // Before the stylesheet is in, nothing has a size, so the page and the tab strip are placed again once it is.
-  css.addEventListener("load", () => { placePager(); drawStrip(); });
+  css.addEventListener("load", () => {
+    placePager();
+    drawStrip();
+    // Glides are switched on only after the styled page has been drawn once (see "ready" in styles.css).
+    const later = globalThis.requestAnimationFrame ?? (fn => setTimeout(fn, 32));
+    later(() => later(() => app.classList.add("ready")));
+  });
   const onResize = () => placePager();
   globalThis.addEventListener?.("resize", onResize);
 

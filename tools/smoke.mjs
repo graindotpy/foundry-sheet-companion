@@ -56,6 +56,16 @@ try {
     const r = el.getBoundingClientRect();
     return document.elementFromPoint(r.left + (r.width / 2), r.top + (r.height / 2)) === el;
   }));
+  // The phone's keyboard opening changes the window's size, and Foundry complains about small screens each time.
+  await page.setViewportSize({ width: 390, height: 500 });
+  await page.waitForTimeout(400);
+  check("game: Foundry's too-small-screen complaint is kept off the sheet", (await page.locator("#sheet-companion-root .toast.show").count()) === 0,
+    await page.locator("#sheet-companion-root .toast").innerText());
+  await page.evaluate(() => window.ui.notifications.notify("No spell slots left.", "warning"));
+  await page.waitForTimeout(300);
+  check("game: the game's other messages still reach the sheet", (await page.locator("#sheet-companion-root .toast.show").innerText().catch(() => "")).includes("No spell slots left."));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(300);
   await normal.tap();
   await page.waitForTimeout(300);
   check("game: a tap rolls through the actor and the strip shows the total", (await page.evaluate(() => window.rolled)) === 1
@@ -68,10 +78,25 @@ try {
   await page.waitForTimeout(1700);
   check("game: last-known sheet saved", await page.evaluate(() => JSON.parse(localStorage.getItem("sheet-companion.snapshot")).name === "Akra Stonehammer"));
   check("game: back closes nothing when nothing is open", await page.evaluate(() => window.__sheetCompanion.back() === false));
+  // From the first frame the stylesheet is in, the hidden message bar and panel must already be out of sight.
+  await page.addInitScript(() => {
+    window.__seen = [];
+    const tick = () => {
+      const root = document.querySelector("#sheet-companion-root")?.shadowRoot;
+      const toast = root?.querySelector(".toast");
+      if ( toast && (getComputedStyle(toast).position === "absolute") ) window.__seen.push(`${getComputedStyle(toast).opacity} ${getComputedStyle(root.querySelector(".panel")).transform}`);
+      if ( window.__seen.length < 30 ) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
   await page.reload();
   await page.waitForSelector("#sheet-companion-root .app");
   check("game: reload shows the last-known sheet before the game is ready",
     ["snapshot", "live"].includes(await page.locator("#sheet-companion-root .app").getAttribute("data-status")));
+  await page.waitForFunction(() => window.__seen.length >= 30, null, { timeout: 10000 });
+  const seen = [...new Set(await page.evaluate(() => window.__seen))];
+  check("game: nothing is seen sliding away as the sheet first appears", (seen.length === 1) && seen[0].startsWith("0 "), seen.join(" | ").slice(0, 300));
+  await page.waitForSelector("#sheet-companion-root .app.ready");
   check("no page errors", errors.length === 0, errors.join(" | ").slice(0, 600));
 } finally {
   await browser.close();

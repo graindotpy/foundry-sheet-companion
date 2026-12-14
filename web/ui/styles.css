@@ -175,14 +175,20 @@ h2 { font: 700 15px/1.2 var(--serif); color: var(--muted); padding-bottom: 6px; 
 .roll-total { font-size: 24px; }
 
 /* Toast */
-.toast { position: absolute; left: 16px; right: 16px; top: calc(var(--inset-top) + 10px); z-index: 5; padding: 12px 14px; border-radius: 10px; background: var(--ink); color: var(--night); font-size: 15px; transform: translateY(-12px); opacity: 0; visibility: hidden; transition: transform 0.18s ease-out, opacity 0.18s ease-out, visibility 0s 0.18s; pointer-events: none; }
-.toast.show { transform: none; opacity: 1; visibility: visible; transition: transform 0.18s ease-out, opacity 0.18s ease-out; }
+.toast { position: absolute; left: 16px; right: 16px; top: calc(var(--inset-top) + 10px); z-index: 5; padding: 12px 14px; border-radius: 10px; background: var(--ink); color: var(--night); font-size: 15px; transform: translateY(-12px); opacity: 0; visibility: hidden; pointer-events: none; }
+.toast.show { transform: none; opacity: 1; visibility: visible; }
+/* Nothing glides until the page has been drawn once (class "ready", set in app.mjs): otherwise the hidden message bar
+   and panel are seen sliding away as the stylesheet arrives. */
+.ready .toast { transition: transform 0.18s ease-out, opacity 0.18s ease-out, visibility 0s 0.18s; }
+.ready .toast.show { transition: transform 0.18s ease-out, opacity 0.18s ease-out; }
 .toast.error { background: var(--harm); color: #fff; }
 .toast.warn { background: var(--brass); color: var(--brass-ink); }
 
 /* Bottom panel */
-.scrim { position: absolute; inset: 0; background: rgba(10, 12, 24, 0.6); opacity: 0; pointer-events: none; transition: opacity 0.15s; z-index: 3; }
-.panel { position: absolute; left: 0; right: 0; bottom: 0; z-index: 4; max-height: 86%; overflow-y: auto; overscroll-behavior: contain; background: var(--night); border-top: 2px solid var(--brass); border-radius: 16px 16px 0 0; padding: 8px 16px calc(20px + var(--inset-bottom)); transform: translateY(105%); transition: transform 0.18s ease-out; }
+.scrim { position: absolute; inset: 0; background: rgba(10, 12, 24, 0.6); opacity: 0; pointer-events: none; z-index: 3; }
+.ready .scrim { transition: opacity 0.15s; }
+.panel { position: absolute; left: 0; right: 0; bottom: 0; z-index: 4; max-height: 86%; overflow-y: auto; overscroll-behavior: contain; background: var(--night); border-top: 2px solid var(--brass); border-radius: 16px 16px 0 0; padding: 8px 16px calc(20px + var(--inset-bottom)); transform: translateY(105%); }
+.ready .panel { transition: transform 0.18s ease-out; }
 .panel-open .scrim { opacity: 1; pointer-events: auto; }
 .panel-open .panel { transform: none; }
 .panel-close { display: block; margin-left: auto; min-height: 40px; padding: 0 4px; color: var(--muted); font-size: 14px; }
@@ -201,5 +207,5 @@ h2 { font: 700 15px/1.2 var(--serif); color: var(--muted); padding-bottom: 6px; 
 .log { margin-top: 12px; font: 400 12px/1.45 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); user-select: text; -webkit-user-select: text; }
 
 @media (prefers-reduced-motion: reduce) {
-  .toast, .panel, .scrim { transition: none; }
+  .ready .toast, .ready .toast.show, .ready .panel, .ready .scrim { transition: none; }
 }

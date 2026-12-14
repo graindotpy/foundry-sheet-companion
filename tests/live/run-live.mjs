@@ -347,6 +347,27 @@ try {
     const open = await phone.locator(".sheet-companion-lifted").count();
     check("roll: skill with a long press (no options)", (got.length === 1) && Number.isFinite(got[0].total) && (open === 0), JSON.stringify(got));
   });
+  await step("keyboard: Foundry's small-screen complaint stays off the sheet", async () => {
+    // The phone's keyboard opening (to type a bonus in a roll window) changes the window's size, and Foundry
+    // complains about small screens on every change. The sheet must not pass that on.
+    const before = await messages();
+    await phone.locator(`${ROOT} .page[data-page="skills"] .row.skill .chip`).first().tap();
+    await phone.locator(".sheet-companion-lifted").last().waitFor({ state: "visible", timeout: 7000 });
+    const raised = () => phone.evaluate(() => document.querySelectorAll("#notifications .notification.error").length);
+    const had = await raised();
+    const toasts = [];
+    for ( const height of [480, 844] ) {
+      await phone.setViewportSize({ width: 390, height });
+      await sleep(700);
+      toasts.push(await phone.locator(`${ROOT} .toast.show`).innerText().catch(() => ""));
+    }
+    info("keyboard: complaints Foundry raised behind the sheet", `${(await raised()) - had}`);
+    await shot("keyboard-resize");
+    check("keyboard: Foundry's small-screen complaint stays off the sheet", toasts.every(t => !t), JSON.stringify(toasts));
+    const answered = await answer(null);
+    const got = await fresh(before, 1);
+    check("keyboard: the roll still goes through afterwards", (answered === 1) && (got.length === 1), JSON.stringify(got));
+  });
   await step("roll: ability check and saving throw", async () => {
     await tab("Abilities");
     const before = await messages();

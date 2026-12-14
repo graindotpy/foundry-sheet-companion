@@ -1,13 +1,14 @@
 /** Bottom panels: the HP pad, an item's detail, the roll log and the debug log. */
 import { h, actButton } from "./dom.mjs";
 
+/** `argsFor(step)` gives the action's arguments for one fewer (-1) or one more (+1); the bridge applies it to the live count. */
 function stepper(label, value, act, argsFor, { min = 0, max = Infinity } = {}) {
   return h("div", { class: "field" },
     h("span", { class: "field-label" }, label),
     h("div", { class: "stepper" },
-      actButton(act, argsFor(Math.max(min, value - 1)), { class: "step", disabled: value <= min, "aria-label": "One fewer" }, "−"),
+      actButton(act, argsFor(-1), { class: "step", disabled: value <= min, "aria-label": "One fewer" }, "−"),
       h("span", { class: "count" }, Number.isFinite(max) ? `${value} / ${max}` : String(value)),
-      actButton(act, argsFor(Math.min(max, value + 1)), { class: "step", disabled: value >= max, "aria-label": "One more" }, "+")));
+      actButton(act, argsFor(1), { class: "step", disabled: value >= max, "aria-label": "One more" }, "+")));
 }
 
 export const PANELS = {
@@ -48,8 +49,8 @@ export const PANELS = {
       h("h2", {}, row.name),
       (row.meta || row.damage) && h("p", { class: "plain quiet" }, [row.damage, row.meta].filter(Boolean).join(", ")),
       ...buttons,
-      row.uses && stepper("Uses left", row.uses.value, "setItemUses", value => ({ itemId: row.id, value }), { max: row.uses.max }),
-      held && (row.quantity !== null) && stepper("Quantity", row.quantity ?? 0, "setItemQuantity", quantity => ({ itemId: row.id, quantity })),
+      row.uses && stepper("Uses left", row.uses.value, "setItemUses", delta => ({ itemId: row.id, delta }), { max: row.uses.max }),
+      held && (row.quantity !== null) && stepper("Quantity", row.quantity ?? 0, "setItemQuantity", delta => ({ itemId: row.id, delta })),
       held && (row.equipped !== null) && h("div", { class: "field" },
         h("span", { class: "field-label" }, row.equipped ? "Equipped" : "Not equipped"),
         actButton("setEquipped", { itemId: row.id, equipped: !row.equipped }, { class: "btn" }, row.equipped ? "Unequip" : "Equip")),

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { LiveBridge, plainMessage } from "../web/bridge/live-bridge.mjs";
 import { SnapshotBridge } from "../web/bridge/snapshot-bridge.mjs";
 import { relabel, standIn, installGuard } from "../web/bridge/guard.mjs";
+import { isSizeComplaint } from "../web/bridge/dialogs.mjs";
 import { fakeActor, fakeEnv } from "./fixtures/fake-actor.mjs";
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -328,4 +329,42 @@ test("switching character waits for changes already sent, so they land on the ch
   assert.equal(a.system.attributes.hp.value, 22);
   assert.equal(b.system.attributes.hp.value, 30);
   assert.equal(current, b);
+});
+
+test("pips and steppers send a step, applied to the live count: two quick taps spend two", async () => {
+  const { bridge, actor } = started();
+  const slot = actor.system.spells.spell1;
+  slot.value = 4;
+  slot.max = 4;
+  actor.update = async changes => { await sleep(10); for ( const [k, v] of Object.entries(changes) ) if ( k === "system.spells.spell1.value" ) slot.value = v; };
+  await Promise.all([bridge.act("setSlots", { key: "spell1", delta: -1 }), bridge.act("setSlots", { key: "spell1", delta: -1 })]);
+  assert.equal(slot.value, 2);
+  await bridge.act("setSlots", { key: "spell1", delta: 5 });
+  assert.equal(slot.value, 4, "never above the maximum");
+
+  const potion = actor.items.get("potion");
+  potion.system.quantity = 3;
+  potion.update = async changes => { await sleep(10); potion.system.quantity = changes["system.quantity"]; };
+  await Promise.all([bridge.act("setItemQuantity", { itemId: "potion", delta: -1 }), bridge.act("setItemQuantity", { itemId: "potion", delta: -1 })]);
+  assert.equal(potion.system.quantity, 1);
+
+  const channel = actor.items.get("channel");
+  const max = Number(channel.system.uses.max);
+  channel.system.uses.value = max;
+  channel.update = async changes => { await sleep(10); channel.system.uses.value = changes["system.uses.value"]; };
+  await Promise.all([bridge.act("setItemUses", { itemId: "channel", delta: -1 }), bridge.act("setItemUses", { itemId: "channel", delta: -1 })]);
+  assert.equal(channel.system.uses.value, Math.max(0, max - 2));
+});
+
+test("Foundry's too-small-screen complaint is recognised by key, by its translated text, and nothing else is", () => {
+  const en = "Foundry Virtual Tabletop requires a minimum screen resolution of {reqWidth}px by {reqHeight}px. Your effective resolution of {width}px by {height}px is not sufficient.";
+  const de = "Foundry braucht mindestens {reqWidth} mal {reqHeight} Bildpunkte. Dein Fenster hat nur {width} mal {height}.";
+  const i18n = template => ({ localize: key => key === "ERROR.LowResolution" ? template : key });
+  const filled = t => t.replace("{reqWidth}", 1024).replace("{reqHeight}", 700).replace("{width}", 412).replace("{height}", 380);
+  assert.equal(isSizeComplaint("ERROR.LowResolution", filled(en), i18n(en)), true, "by key");
+  assert.equal(isSizeComplaint(filled(de), filled(de), i18n(de)), true, "ready text in another language");
+  assert.equal(isSizeComplaint(filled(en), filled(en), undefined), true, "English text with no translations to hand");
+  assert.equal(isSizeComplaint("DND5E.SpellCastNoSlots", "You have no available 1st level spell slots.", i18n(en)), false);
+  assert.equal(isSizeComplaint("Something failed", "Something failed", i18n("ERROR.LowResolution")), false, "no translation: nothing is swallowed");
+  assert.equal(isSizeComplaint("x", "x", i18n("{a}{b}")), false, "a template with no words matches nothing");
 });

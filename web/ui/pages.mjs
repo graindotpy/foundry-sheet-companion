@@ -16,17 +16,18 @@ function profMark(level) {
   return h("span", { class: cls, role: "img", "aria-label": text });
 }
 
+/** `argsFor(step)` gives the action's arguments for one fewer (-1) or one more (+1). */
 function pips(value, max, act, argsFor) {
   if ( max > 12 ) {
     return h("div", { class: "stepper" },
-      actButton(act, argsFor(value - 1), { class: "step", "aria-label": "One fewer" }, "−"),
+      actButton(act, argsFor(-1), { class: "step", "aria-label": "One fewer" }, "−"),
       h("span", { class: "count" }, `${value} / ${max}`),
-      actButton(act, argsFor(value + 1), { class: "step", "aria-label": "One more" }, "+"));
+      actButton(act, argsFor(1), { class: "step", "aria-label": "One more" }, "+"));
   }
   const row = h("div", { class: "pips", role: "group", "aria-label": `${value} of ${max} left` });
   for ( let i = 0; i < max; i++ ) {
     const filled = i < value;
-    row.append(actButton(act, argsFor(filled ? value - 1 : value + 1),
+    row.append(actButton(act, argsFor(filled ? -1 : 1),
       { class: filled ? "pip on" : "pip", "aria-label": filled ? "Spend one" : "Restore one" }));
   }
   return row;
@@ -99,10 +100,10 @@ export const PAGES = {
       h("div", {}, h("dt", {}, "Save DC"), h("dd", {}, String(p.dc))),
       h("div", {}, h("dt", {}, "Spell attack"), h("dd", {}, p.attack)),
       p.ability && h("div", {}, h("dt", {}, "Ability"), h("dd", {}, p.ability)));
-    const pact = p.pact.map(s => section(s.title, pips(s.value, s.max, "setSlots", value => ({ key: s.key, value }))));
+    const pact = p.pact.map(s => section(s.title, pips(s.value, s.max, "setSlots", delta => ({ key: s.key, delta }))));
     const levels = p.levels.map(l => section(l.title,
       l.slot && h("div", { class: "slots" }, h("span", { class: "slots-label" }, `Slots ${l.slot.value} of ${l.slot.max}`),
-        pips(l.slot.value, l.slot.max, "setSlots", value => ({ key: l.slot.key, value }))),
+        pips(l.slot.value, l.slot.max, "setSlots", delta => ({ key: l.slot.key, delta }))),
       ...l.spells.map(itemRowEl),
       !l.spells.length && h("p", { class: "empty" }, "No spells prepared at this level.")));
     return h("div", { class: "page-body" }, head, ...pact, ...levels);

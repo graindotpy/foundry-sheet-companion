@@ -9,6 +9,9 @@ const whole = (v, fallback = 0) => {
   return Number.isFinite(n) ? n : fallback;
 };
 
+/** The count a write should end on: the live count moved by `delta`, or the given `value`. */
+const target = (current, value, delta) => (delta === undefined) || (delta === null) ? whole(value) : whole(current) + whole(delta);
+
 export function createActions(env) {
   const actor = () => {
     const a = env.getActor();
@@ -90,20 +93,25 @@ export function createActions(env) {
       }
     },
 
-    setSlots: ({ key, value }) => {
+    // The sheet's pips and steppers send a step (`delta`), which is applied to the count as it is when the write runs,
+    // not as it was when the button was drawn: two quick taps then spend two. A plain `value` sets the count outright.
+    setSlots: ({ key, value, delta }) => {
       const a = actor();
-      const max = whole(a.system?.spells?.[key]?.max);
-      if ( !/^[a-z0-9]+$/i.test(String(key)) || !a.system?.spells?.[key] ) throw new Error("Unknown spell slot.");
-      return a.update({ [`system.spells.${key}.value`]: Math.min(max, Math.max(0, whole(value))) });
+      const slot = a.system?.spells?.[key];
+      if ( !/^[a-z0-9]+$/i.test(String(key)) || !slot ) throw new Error("Unknown spell slot.");
+      return a.update({ [`system.spells.${key}.value`]: Math.min(whole(slot.max), Math.max(0, target(slot.value, value, delta))) });
     },
-    setItemUses: ({ itemId, value }) => {
+    setItemUses: ({ itemId, value, delta }) => {
       const it = item(itemId);
       const max = whole(it.system?.uses?.max);
-      const next = Math.min(max, Math.max(0, whole(value)));
+      const next = Math.min(max, Math.max(0, target(it.system?.uses?.value, value, delta)));
       const source = it.system?._source?.uses ?? it.system?.uses ?? {};
       return ("spent" in source) ? it.update({ "system.uses.spent": max - next }) : it.update({ "system.uses.value": next });
     },
-    setItemQuantity: ({ itemId, quantity }) => item(itemId).update({ "system.quantity": Math.max(0, whole(quantity)) }),
+    setItemQuantity: ({ itemId, quantity, delta }) => {
+      const it = item(itemId);
+      return it.update({ "system.quantity": Math.max(0, target(it.system?.quantity, quantity, delta)) });
+    },
     setEquipped: ({ itemId, equipped }) => item(itemId).update({ "system.equipped": !!equipped }),
     toggleInspiration: () => {
       const a = actor();

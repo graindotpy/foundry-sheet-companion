@@ -30,6 +30,26 @@ html.sheet-companion-dialog #sheet-companion-scrim { display: block; }
 .${LIFTED} button, .${LIFTED} select, .${LIFTED} input:not([type="checkbox"]):not([type="radio"]) { min-height: 44px; font-size: 16px; }
 `;
 
+const SIZE_KEY = "ERROR.LowResolution";
+
+/**
+ * Foundry's "your screen is too small" complaint. It is raised again every time the window changes size, which on a
+ * phone is every time the keyboard opens or closes, and a phone can do nothing about it.
+ * @param {*} message       What Foundry was asked to show: a translation key or ready text.
+ * @param {string} text     The same as plain, translated text.
+ * @param {object} [i18n]   Foundry's game.i18n.
+ */
+export function isSizeComplaint(message, text, i18n) {
+  if ( String(message?.message ?? message).includes("LowResolution") ) return true;
+  let template = "";
+  try { template = String(i18n?.localize?.(SIZE_KEY) ?? ""); } catch { template = ""; }
+  if ( template && (template !== SIZE_KEY) ) {
+    const parts = template.replace(/<[^>]*>/g, " ").trim().split(/\{[^}]*\}/).map(p => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+"));
+    if ( parts.some(p => p.length > 8) && new RegExp(`^${parts.join(".*")}$`, "s").test(String(text).trim()) ) return true;
+  }
+  return /minimum screen resolution/i.test(String(text));
+}
+
 export function installDialogs({ doc = document, onToast } = {}) {
   let active = 0;
   const style = doc.createElement("style");
@@ -77,7 +97,8 @@ export function installDialogs({ doc = document, onToast } = {}) {
         try {
           const i18n = globalThis.game?.i18n;
           const text = options?.format ? i18n.format(message, options.format) : options?.localize ? i18n.localize(message) : message;
-          onToast(String(text?.message ?? text).replace(/<[^>]*>/g, " ").trim(), type === "warning" ? "warn" : type);
+          const plain = String(text?.message ?? text).replace(/<[^>]*>/g, " ").trim();
+          if ( !isSizeComplaint(message, plain, i18n) ) onToast(plain, type === "warning" ? "warn" : type);
         } catch (err) { /* fall through to Foundry's own */ }
       }
       return original(message, type, options);
