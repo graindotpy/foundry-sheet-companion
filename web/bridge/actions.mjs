@@ -111,7 +111,9 @@ export function createActions(env) {
     },
     shortRest: () => actor().shortRest(),
     longRest: () => actor().longRest(),
-    setRollMode: ({ mode }) => env.setRollMode(mode)
+    setRollMode: ({ mode }) => env.setRollMode(mode),
+    /** Which of the user's own characters the sheet shows. Stored on this phone only. */
+    chooseCharacter: ({ actorId }) => env.chooseCharacter(actorId)
   };
 }
 

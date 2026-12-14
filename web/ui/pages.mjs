@@ -127,6 +127,9 @@ export const PAGES = {
     const modes = [["publicroll", "Everyone"], ["gmroll", "GM and me"], ["blindroll", "GM only"], ["selfroll", "Only me"]];
     const tested = (/^13\./.test(p.versions.foundry) && /^5\./.test(p.versions.system)) || (!p.versions.foundry && !p.versions.system);
     return h("div", { class: "page-body" },
+      p.characters.length > 1 ? section("Character",
+        h("div", { class: "segmented", role: "group" }, p.characters.map(c =>
+          actButton("chooseCharacter", { actorId: c.id }, { class: c.id === p.actorId ? "seg on" : "seg", "aria-pressed": String(c.id === p.actorId) }, c.name)))) : null,
       section("Rest",
         h("div", { class: "pair" },
           actButton("shortRest", {}, { class: "btn" }, "Short rest"),

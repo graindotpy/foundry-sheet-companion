@@ -203,6 +203,8 @@ export function buildPages(raw) {
     id: "more",
     title: "More",
     rollMode: raw.rollMode || "publicroll",
+    actorId: raw.actorId || "",
+    characters: arr(raw.characters),
     versions: raw.versions ?? { foundry: "", system: "" },
     automation
   });

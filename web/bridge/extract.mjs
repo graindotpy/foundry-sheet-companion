@@ -102,6 +102,7 @@ function extractItem(item) {
  * @param {object} [env.versions]    { foundry, system }
  * @param {string[]} [env.modules]   Ids of the active modules.
  * @param {(key:string)=>string} [env.toolLabel]
+ * @param {{id:string,name:string}[]} [env.characters]  Every character this user owns.
  * @returns {object} RawSheet
  */
 export function extractSheet(actor, env = {}) {
@@ -202,6 +203,7 @@ export function extractSheet(actor, env = {}) {
     currency: Object.fromEntries(["pp", "gp", "ep", "sp", "cp"].map(k => [k, num(sys.currency?.[k])])),
     languages: list(sys.traits?.languages?.labels?.languages).map(str),
     items,
+    characters: list(env.characters).map(c => ({ id: str(c?.id), name: str(c?.name) })),
     rollMode: str(env.rollMode || "publicroll"),
     versions: { foundry: str(env.versions?.foundry), system: str(env.versions?.system) },
     automation: list(env.modules).some(id => ["midi-qol", "ready-set-roll-5e"].includes(id))

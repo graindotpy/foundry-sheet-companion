@@ -2,7 +2,7 @@
  * The live bridge: keeps a RawSheet of the user's character in step with Foundry and runs the sheet's requests.
  * Everything Foundry-specific arrives through `env`, so this file is tested without Foundry.
  *
- * env: { getActor(), userId, Hooks:{on(name, fn)}, config, getRollMode(), setRollMode(mode), versions, modules,
+ * env: { getActor(), listCharacters(), chooseCharacter(id), userId, Hooks:{on(name, fn)}, config, getRollMode(), setRollMode(mode), versions, modules,
  *        toolLabel(key), enrich(html, item), concentrationDisabled(), actionStart(name), actionEnd(name) }
  */
 import { extractSheet, list } from "./extract.mjs";
@@ -97,7 +97,8 @@ export class LiveBridge {
     const env = this.env;
     try {
       this.sheet = extractSheet(env.getActor(), {
-        config: env.config, rollMode: env.getRollMode?.(), versions: env.versions, modules: env.modules, toolLabel: env.toolLabel
+        config: env.config, rollMode: env.getRollMode?.(), versions: env.versions, modules: env.modules, toolLabel: env.toolLabel,
+        characters: env.listCharacters?.()
       });
     } catch (err) {
       console.error("Sheet Companion | could not read the character", err);
