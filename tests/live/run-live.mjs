@@ -353,16 +353,22 @@ try {
     const before = await messages();
     await phone.locator(`${ROOT} .page[data-page="skills"] .row.skill .chip`).first().tap();
     await phone.locator(".sheet-companion-lifted").last().waitFor({ state: "visible", timeout: 7000 });
-    const raised = () => phone.evaluate(() => document.querySelectorAll("#notifications .notification.error").length);
-    const had = await raised();
+    // Foundry swaps its old complaint for the new one, so the calls are counted, not the boxes behind the sheet.
+    await phone.evaluate(() => {
+      const notes = ui.notifications;
+      const original = notes.notify.bind(notes);
+      window.__sizeComplaints = 0;
+      notes.notify = (message, ...rest) => { if ( String(message).startsWith("ERROR.RESOLUTION.") ) window.__sizeComplaints++; return original(message, ...rest); };
+    });
     const toasts = [];
     for ( const height of [480, 844] ) {
       await phone.setViewportSize({ width: 390, height });
       await sleep(700);
       toasts.push(await phone.locator(`${ROOT} .toast.show`).innerText().catch(() => ""));
     }
-    info("keyboard: complaints Foundry raised behind the sheet", `${(await raised()) - had}`);
+    const raised = await phone.evaluate(() => window.__sizeComplaints);
     await shot("keyboard-resize");
+    check("keyboard: Foundry did complain about the window's size (so the next check means something)", raised >= 1, `${raised} times`);
     check("keyboard: Foundry's small-screen complaint stays off the sheet", toasts.every(t => !t), JSON.stringify(toasts));
     const answered = await answer(null);
     const got = await fresh(before, 1);
@@ -498,6 +504,19 @@ try {
     await phone.locator(`${ROOT} .seg`, { hasText: "Only me" }).tap();
     await sleep(800);
     const mode = await phone.evaluate(() => game.settings.get("core", "rollMode"));
+    // A "GM only" roll: the player is told it was made, and is not shown how it came out.
+    await phone.locator(`${ROOT} .seg`, { hasText: "GM only" }).tap();
+    await sleep(800);
+    await tab("Skills");
+    const before = await messages();
+    await longPress(phone.locator(`${ROOT} .page[data-page="skills"] .row.skill .chip`).nth(2));
+    const got = await fresh(before, 1);
+    const blind = await phone.evaluate(id => { const m = game.messages.get(id); return m ? { blind: m.blind, visible: m.isContentVisible } : null; }, got[0]?.id);
+    const strip = (await phone.locator(`${ROOT} .result`).innerText()).replace(/\s+/g, " ");
+    const total = await phone.locator(`${ROOT} .result .result-total`).innerText();
+    check("roll privacy: a GM only roll is made, and its result is not shown on the phone",
+      (got.length === 1) && (blind?.blind === true) && (blind?.visible === false) && (total.trim() === "?") && strip.includes("Only the GM"), `${JSON.stringify(blind)} strip: ${strip}`);
+    await tab("More");
     await phone.locator(`${ROOT} .seg`, { hasText: "Everyone" }).tap();
     await sleep(800);
     const back = await phone.evaluate(() => game.settings.get("core", "rollMode"));

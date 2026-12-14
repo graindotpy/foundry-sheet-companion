@@ -30,24 +30,25 @@ html.sheet-companion-dialog #sheet-companion-scrim { display: block; }
 .${LIFTED} button, .${LIFTED} select, .${LIFTED} input:not([type="checkbox"]):not([type="radio"]) { min-height: 44px; font-size: 16px; }
 `;
 
-const SIZE_KEY = "ERROR.LowResolution";
+const SIZE_KEYS = ["ERROR.RESOLUTION.Scale", "ERROR.RESOLUTION.Window", "ERROR.RESOLUTION.Screen"];
 
 /**
- * Foundry's "your screen is too small" complaint. It is raised again every time the window changes size, which on a
- * phone is every time the keyboard opens or closes, and a phone can do nothing about it.
- * @param {*} message       What Foundry was asked to show: a translation key or ready text.
+ * Foundry's "this window is too small" complaint (keys ERROR.RESOLUTION.*). It is raised again after every change of
+ * the window's size, which on a phone is every time the keyboard opens or closes, and a phone can do nothing about it.
+ * @param {*} message       What Foundry was asked to show: normally the translation key itself, else ready text.
  * @param {string} text     The same as plain, translated text.
  * @param {object} [i18n]   Foundry's game.i18n.
  */
 export function isSizeComplaint(message, text, i18n) {
-  if ( String(message?.message ?? message).includes("LowResolution") ) return true;
-  let template = "";
-  try { template = String(i18n?.localize?.(SIZE_KEY) ?? ""); } catch { template = ""; }
-  if ( template && (template !== SIZE_KEY) ) {
+  if ( String(message?.message ?? message).startsWith("ERROR.RESOLUTION.") ) return true;
+  for ( const key of SIZE_KEYS ) {
+    let template = "";
+    try { template = String(i18n?.localize?.(key) ?? ""); } catch { template = ""; }
+    if ( !template || (template === key) ) continue;
     const parts = template.replace(/<[^>]*>/g, " ").trim().split(/\{[^}]*\}/).map(p => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+"));
     if ( parts.some(p => p.length > 8) && new RegExp(`^${parts.join(".*")}$`, "s").test(String(text).trim()) ) return true;
   }
-  return /minimum screen resolution/i.test(String(text));
+  return false;
 }
 
 export function installDialogs({ doc = document, onToast } = {}) {

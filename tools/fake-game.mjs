@@ -39,7 +39,7 @@ window.CONFIG = { DND5E: CONFIG_DND5E };
 window.CONST = { DICE_ROLL_MODES: { PUBLIC: "publicroll", PRIVATE: "gmroll", BLIND: "blindroll", SELF: "selfroll" } };
 window.ui = { notifications: { notify() {} } };
 // Like Foundry: a complaint about the screen size every time the window changes size (a phone's keyboard opening).
-window.addEventListener("resize", () => window.ui.notifications.notify("ERROR.LowResolution", "error", { format: { width: innerWidth, height: innerHeight } }));
+window.addEventListener("resize", () => window.ui.notifications.notify("ERROR.RESOLUTION.Scale", "error", { permanent: true, format: { curWidth: innerWidth, curHeight: innerHeight, reqWidth: 1024, reqHeight: 768 } }));
 const listeners = { modifyDocument: [() => {}] };
 window.game = {
   version: "13.351", system: { id: "dnd5e", version: "5.3.3" }, user: { id: "u1", character: actor },

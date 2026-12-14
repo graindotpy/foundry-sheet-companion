@@ -4,10 +4,15 @@ const KINDS = { attack: "attack", damage: "damage", healing: "damage", save: "sa
   tool: "check", death: "save", hitDie: "other", initiative: "check", concentration: "save" };
 
 /**
- * @param {object} msg  { id, flavor, title, type, rolls:[{ total, formula, dice:[{ faces, results:[n] }] }] }
- * @returns {{id:string,label:string,total:number,formula:string,dice:string,kind:string,crit:boolean,fumble:boolean}|null}
+ * @param {object} msg  { id, flavor, title, type, hidden, rolls:[{ total, formula, dice:[{ faces, results:[n] }] }] }
+ * @returns {{id:string,label:string,total:number|string,formula:string,dice:string,kind:string,crit:boolean,fumble:boolean,hidden?:boolean}|null}
  */
 export function summariseMessage(msg) {
+  // A roll only the GM may see: the player is told it was made, and nothing about how it came out.
+  if ( msg?.hidden ) {
+    return { id: String(msg.id ?? ""), label: stripTags(msg.flavor || msg.title || "Roll"), total: "?", formula: "Only the GM sees this result.",
+      dice: "", kind: KINDS[msg.type] ?? "other", crit: false, fumble: false, hidden: true };
+  }
   const rolls = Array.isArray(msg?.rolls) ? msg.rolls.filter(r => Number.isFinite(Number(r?.total))) : [];
   if ( !rolls.length ) return null;
   const kind = KINDS[msg.type] ?? "other";

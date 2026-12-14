@@ -26,6 +26,7 @@ Needs Android 8 or newer with an up-to-date Android System WebView (Foundry 13 w
 - Tap the hit points to damage, heal or set temporary hit points.
 - More has short and long rest, who sees your rolls, and the connection.
 - Rolls land in the game's chat like any other roll of yours. The strip at the bottom shows your last result.
+- A roll set to "GM only" shows as "?": the GM sees the result, you don't, the same as in Foundry.
 - Your user is greyed out on Foundry's join page while it is connected elsewhere. The app makes it selectable
   again on the phone. If you open the desktop second and find yourself greyed out there, tap More, Disconnect
   on the phone, log in on the desktop, then reconnect the phone.

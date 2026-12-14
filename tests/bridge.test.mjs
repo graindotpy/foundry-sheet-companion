@@ -356,15 +356,30 @@ test("pips and steppers send a step, applied to the live count: two quick taps s
   assert.equal(channel.system.uses.value, Math.max(0, max - 2));
 });
 
-test("Foundry's too-small-screen complaint is recognised by key, by its translated text, and nothing else is", () => {
-  const en = "Foundry Virtual Tabletop requires a minimum screen resolution of {reqWidth}px by {reqHeight}px. Your effective resolution of {width}px by {height}px is not sufficient.";
-  const de = "Foundry braucht mindestens {reqWidth} mal {reqHeight} Bildpunkte. Dein Fenster hat nur {width} mal {height}.";
-  const i18n = template => ({ localize: key => key === "ERROR.LowResolution" ? template : key });
-  const filled = t => t.replace("{reqWidth}", 1024).replace("{reqHeight}", 700).replace("{width}", 412).replace("{height}", 380);
-  assert.equal(isSizeComplaint("ERROR.LowResolution", filled(en), i18n(en)), true, "by key");
+test("Foundry's too-small-window complaint is recognised by its key and by its translated text, and nothing else is", () => {
+  const en = "Foundry Virtual Tabletop requires a usable window dimensions of {reqWidth}px by {reqHeight}px or greater. The current dimensions of this window are {curWidth}px by {curHeight}px. Reduce the zoom.";
+  const de = "Foundry braucht mindestens {reqWidth} mal {reqHeight} Bildpunkte. Dein Fenster hat nur {curWidth} mal {curHeight}.";
+  const i18n = template => ({ localize: key => key === "ERROR.RESOLUTION.Scale" ? template : key });
+  const filled = t => t.replace("{reqWidth}", 1024).replace("{reqHeight}", 768).replace("{curWidth}", 390).replace("{curHeight}", 480);
+  for ( const key of ["ERROR.RESOLUTION.Scale", "ERROR.RESOLUTION.Window", "ERROR.RESOLUTION.Screen"] ) assert.equal(isSizeComplaint(key, filled(en), i18n(en)), true, key);
   assert.equal(isSizeComplaint(filled(de), filled(de), i18n(de)), true, "ready text in another language");
-  assert.equal(isSizeComplaint(filled(en), filled(en), undefined), true, "English text with no translations to hand");
   assert.equal(isSizeComplaint("DND5E.SpellCastNoSlots", "You have no available 1st level spell slots.", i18n(en)), false);
-  assert.equal(isSizeComplaint("Something failed", "Something failed", i18n("ERROR.LowResolution")), false, "no translation: nothing is swallowed");
+  assert.equal(isSizeComplaint("Something failed", "Something failed", i18n("ERROR.RESOLUTION.Scale")), false, "no translation: nothing is swallowed");
   assert.equal(isSizeComplaint("x", "x", i18n("{a}{b}")), false, "a template with no words matches nothing");
+});
+
+test("a roll only the GM may see reaches the sheet with no numbers", () => {
+  const { bridge, events, fire } = started();
+  const blind = { id: "b1", author: { id: "me" }, flavor: "Stealth", blind: true, isContentVisible: false, flags: { dnd5e: { roll: { type: "skill" } } },
+    rolls: [{ total: 17, formula: "1d20 + 5", dice: [{ faces: 20, results: [{ result: 12, active: true }] }] }] };
+  assert.deepEqual(plainMessage(blind), { id: "b1", flavor: "Stealth", title: undefined, type: "skill", hidden: true, rolls: [] });
+  fire("createChatMessage", blind);
+  const { roll } = events.filter(e => e.type === "roll").at(-1);
+  assert.equal(roll.hidden, true);
+  assert.equal(roll.total, "?");
+  assert.equal(roll.label, "Stealth");
+  assert.ok(!JSON.stringify(bridge.rolls).includes("17") && !JSON.stringify(bridge.rolls).includes("12") && !JSON.stringify(bridge.rolls).includes("1d20"));
+  // Without Foundry's own answer (an older core), the blind flag decides. A whisper the user may read is shown.
+  assert.equal(plainMessage({ ...blind, isContentVisible: undefined }).hidden, true);
+  assert.equal(plainMessage({ ...blind, blind: false, isContentVisible: true }).rolls[0].total, 17);
 });

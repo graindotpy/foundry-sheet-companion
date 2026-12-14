@@ -11,8 +11,15 @@ import { summariseMessage } from "../model/rolls.mjs";
 
 const NOT_LIVE = "Not connected to the game yet.";
 
-/** A ChatMessage reduced to what the result strip needs. */
+/**
+ * A ChatMessage reduced to what the result strip needs. A roll whose result Foundry hides from this user (a blind,
+ * "GM only" roll) crosses over as `hidden` with no numbers at all.
+ */
 export function plainMessage(msg) {
+  const visible = msg?.isContentVisible ?? (msg?.blind !== true);
+  if ( !visible && list(msg?.rolls).length ) {
+    return { id: msg?.id, flavor: msg?.flavor, title: msg?.title, type: msg?.flags?.dnd5e?.roll?.type, hidden: true, rolls: [] };
+  }
   return {
     id: msg?.id,
     flavor: msg?.flavor,
