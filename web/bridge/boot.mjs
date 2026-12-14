@@ -24,7 +24,9 @@ export async function bootGame(host) {
   host.gameState("loading");
   const root = document.createElement("div");
   root.id = "sheet-companion-root";
-  document.documentElement.appendChild(root);
+  // Inside <body>, not beside it: Foundry's body is its own layer, so dnd5e's windows could never rise above a sheet
+  // that sat outside it.
+  document.body.appendChild(root);
 
   let saved = null;
   try { saved = JSON.parse(host.getSnapshot() || "null"); } catch { saved = null; }

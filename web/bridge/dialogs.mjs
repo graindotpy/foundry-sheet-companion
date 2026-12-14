@@ -19,6 +19,7 @@ html.sheet-companion-dialog #sheet-companion-scrim { display: block; }
 }
 .${LIFTED} .window-content { max-height: none !important; overflow: visible !important; }
 .${LIFTED} .window-resize-handle, .${LIFTED} .window-resizable-handle { display: none !important; }
+.${LIFTED} .window-header .header-control { min-width: 44px; }
 .${LIFTED} button, .${LIFTED} select, .${LIFTED} input:not([type="checkbox"]):not([type="radio"]) { min-height: 44px; font-size: 16px; }
 `;
 

@@ -17,13 +17,23 @@ const TYPES = { ".mjs": "text/javascript", ".js": "text/javascript", ".css": "te
 const JOIN = `<!doctype html><html><head><title>join</title></head><body><form id="join-game">
 <select name="userid"><option value=""></option><option value="u1" disabled>Akra</option><option value="u2">Other</option></select>
 <input name="password" type="password"><button name="join">Join</button></form></body></html>`;
-const GAME = `<!doctype html><html><head><title>game</title></head><body><div id="interface">Foundry UI</div>
+// Foundry's game page fixes <body> in place, which makes it a layer of its own: the sheet and dnd5e's windows must share it.
+const GAME = `<!doctype html><html><head><title>game</title><style>body { position: fixed; inset: 0; margin: 0; }</style></head><body><div id="interface">Foundry UI</div>
 <script type="module">
 import { fakeActor, CONFIG_DND5E } from "/fixtures/fake-actor.mjs";
 const actor = fakeActor();
 actor.type = "character"; actor.isOwner = true;
 const items = actor.items; actor.items = Object.assign(items, { get: id => items.find(i => i.id === id) });
-actor.rollSkill = async () => { window.rolled = (window.rolled ?? 0) + 1; hooks.createChatMessage?.forEach(fn => fn({ id: "m" + window.rolled, author: { id: "u1" }, flavor: "Skill check",
+const ask = () => new Promise(done => {
+  const win = document.createElement("dialog");
+  win.className = "application dnd5e2 roll-configuration";
+  win.style.cssText = "z-index: 101; width: 390px; left: 0; top: 240px; position: absolute;";
+  win.innerHTML = '<button type="submit" data-action="normal">Normal</button>';
+  win.querySelector("button").addEventListener("click", () => { win.remove(); done(); });
+  document.body.appendChild(win);
+  win.show();
+});
+actor.rollSkill = async (config, dialog) => { if ( dialog?.configure !== false ) await ask(); window.rolled = (window.rolled ?? 0) + 1; hooks.createChatMessage?.forEach(fn => fn({ id: "m" + window.rolled, author: { id: "u1" }, flavor: "Skill check",
   flags: { dnd5e: { roll: { type: "skill" } } }, rolls: [{ total: 14, formula: "1d20 + 2", dice: [{ faces: 20, results: [{ result: 12, active: true }] }] }] })); };
 actor.update = async changes => { Object.entries(changes).forEach(([k, v]) => { if ( k === "system.attributes.hp.value" ) actor.system.attributes.hp.value = v; if ( k === "system.attributes.hp.temp" ) actor.system.attributes.hp.temp = v ?? 0; }); hooks.updateActor?.forEach(fn => fn(actor)); };
 actor.challengeConcentration = async () => {};
@@ -80,10 +90,19 @@ try {
   await page.goto(`${base}/game`);
   await page.waitForFunction(() => window.__sheetCompanionState === "live", null, { timeout: 10000 });
   check("game: sheet goes live with the character", (await page.locator("#sheet-companion-root h1").innerText()) === "Akra Stonehammer");
+  const head = await page.locator("#sheet-companion-root .head").innerText().catch(() => page.locator("#sheet-companion-root header").innerText());
+  check("game: nothing stray in the header", !/\bnull\b|undefined|NaN/.test(head), head.replace(/\s+/g, " "));
   check("game: same-user guard installed", await page.evaluate(() => window.__sheetCompanion.guarded === true));
   await page.locator("#sheet-companion-root .tab", { hasText: "Skills" }).tap();
   await page.waitForTimeout(500);
   await page.locator('#sheet-companion-root .page[data-page="skills"] .chip').first().tap();
+  const normal = page.locator('dialog.sheet-companion-lifted button[data-action="normal"]');
+  await normal.waitFor();
+  check("game: the game's own roll window comes up over the sheet", await normal.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    return document.elementFromPoint(r.left + (r.width / 2), r.top + (r.height / 2)) === el;
+  }));
+  await normal.tap();
   await page.waitForTimeout(300);
   check("game: a tap rolls through the actor and the strip shows the total", (await page.evaluate(() => window.rolled)) === 1
     && (await page.locator("#sheet-companion-root .result").innerText()).includes("14"));

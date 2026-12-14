@@ -9,7 +9,11 @@
   const path = location.pathname.replace(/\/+$/, "");
   if ( /\/(game|join)$/.test(path) ) {
     // Foundry's "Disable Game Canvas" client setting. Nothing is drawn, so a phone can carry the game.
-    try { localStorage.setItem("core.noCanvas", "true"); } catch (err) { /* storage blocked: the game still loads */ }
+    // The volume sliders are also this client's own settings: the table's music stays on the desktop.
+    try {
+      localStorage.setItem("core.noCanvas", "true");
+      for ( const key of ["globalPlaylistVolume", "globalAmbientVolume", "globalInterfaceVolume"] ) localStorage.setItem(`core.${key}`, "0");
+    } catch (err) { /* storage blocked: the game still loads */ }
   }
   const add = () => {
     if ( document.querySelector("script[data-sheet-companion]") ) return;

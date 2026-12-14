@@ -66,6 +66,8 @@ export function mount(rootEl, bridge, host, opts = {}) {
   function drawHead() {
     const { header } = state.model;
     const pct = header.hp.max > 0 ? Math.round(100 * Math.min(1, Math.max(0, header.hp.value / header.hp.max))) : 0;
+    const notes = [...header.conditions, ...header.concentration.map(n => `Concentrating on ${n}`)]
+      .filter((v, i, all) => all.indexOf(v) === i);
     headEl.replaceChildren(
       h("div", { class: "who" },
         h("h1", {}, header.name),
@@ -80,9 +82,8 @@ export function mount(rootEl, bridge, host, opts = {}) {
         h("div", { class: "vital" }, h("span", { class: "vital-label" }, "Armour"), h("span", { class: "vital-value" }, String(header.ac))),
         h("div", { class: "vital" }, h("span", { class: "vital-label" }, "Initiative"),
           actButton("rollInitiative", {}, { class: "chip", dataset: { fast: "1" }, "aria-label": `Roll initiative ${header.init}` }, header.init))),
-      (header.conditions.length || header.concentration.length) ? h("p", { class: "conditions" },
-        [...header.conditions, ...header.concentration.map(n => `Concentrating on ${n}`)]
-          .filter((v, i, all) => all.indexOf(v) === i).join(", ")) : null);
+      // replaceChildren, unlike h(), prints a null as the word "null", so nothing is passed when there is nothing to say.
+      ...(notes.length ? [h("p", { class: "conditions" }, notes.join(", "))] : []));
   }
 
   function drawBanner() {

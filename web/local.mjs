@@ -17,15 +17,20 @@ const retry = document.getElementById("retry");
 const root = document.getElementById("sheet-companion-local");
 let ui = null;
 
-function showSetup({ title, text, error, canRetry } = {}) {
+const FIRST = { title: document.getElementById("setup-title").textContent, text: document.getElementById("setup-text").textContent };
+
+function showSetup({ title, text, error, canRetry, retryLabel, notice } = {}) {
   ui?.destroy();
   ui = null;
   root.hidden = true;
   form.classList.add("show");
-  if ( title ) document.getElementById("setup-title").textContent = title;
-  if ( text ) document.getElementById("setup-text").textContent = text;
+  // A notice only offers the one way on (reconnect); the address stays as it is.
+  form.classList.toggle("notice", !!notice);
+  document.getElementById("setup-title").textContent = title ?? FIRST.title;
+  document.getElementById("setup-text").textContent = text ?? FIRST.text;
   errorEl.textContent = error ?? "";
   retry.hidden = !canRetry;
+  retry.textContent = retryLabel ?? "Try again";
   input.value = host.getServerUrl() || input.value;
 }
 
@@ -57,6 +62,11 @@ globalThis.sheetCompanionLocal = {
       error: String(message ?? ""), canRetry: true });
   },
   showSetup: () => showSetup(),
+  /** Called by the app after "Disconnect", or when it let go of the game after a while in the background. */
+  showDisconnected() {
+    showSetup({ title: "Disconnected", text: "Your login is free for the desktop. Reconnect when you want your sheet back.",
+      canRetry: true, retryLabel: "Reconnect", notice: true });
+  },
   showSnapshot,
   back: () => ui?.back() ?? false
 };
@@ -67,5 +77,6 @@ if ( params.has("preview") ) {
   ui = await startPreview(root, host, params);
 }
 else if ( params.get("state") === "error" ) globalThis.sheetCompanionLocal.showError(params.get("message"));
+else if ( params.get("state") === "disconnected" ) globalThis.sheetCompanionLocal.showDisconnected();
 else if ( !host.getServerUrl() ) showSetup();
 else showSnapshot();

@@ -157,7 +157,7 @@ try {
   /* ---------- Phone: what the app gives the page ---------- */
   const phoneCtx = await browser.newContext({
     viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true,
-    userAgent: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+    userAgent: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36"
   });
   await phoneCtx.addInitScript({ path: join(WEB, "loader.js") });
   await phoneCtx.route("**/__sheet_companion__/**", route => {
@@ -178,8 +178,18 @@ try {
   const shot = name => phone.screenshot({ path: join(SHOTS, `${name}.png`) }).catch(e => console.error(`screenshot ${name}: ${e.message}`));
   const step = async (name, fn) => {
     try { await fn(); }
-    catch (e) { check(name, false, `threw: ${String(e.message ?? e).split("\n")[0]}`); await shot(`fail-${name.replace(/[^a-z0-9]+/gi, "-").slice(0, 40)}`); }
+    catch (e) {
+      check(name, false, `threw: ${String(e.message ?? e).split("\n")[0]}`);
+      await shot(`fail-${name.replace(/[^a-z0-9]+/gi, "-").slice(0, 40)}`);
+      // Close whatever the failed step left open (a roll window, a panel), so one failure doesn't cause the next.
+      for ( let i = 0; i < 6; i++ ) {
+        const closed = await phone.evaluate(() => !!window.__sheetCompanion?.back?.()).catch(() => false);
+        if ( !closed ) break;
+        await sleep(400);
+      }
+    }
   };
+  phone.setDefaultTimeout(12000);
 
   await step("phone: join with the user greyed out", async () => {
     await phone.goto(`${URL_}/join`);
@@ -232,6 +242,11 @@ try {
   for ( const [i, title] of tabs.entries() ) { await tab(title); await shot(`page-${i + 1}-${title.toLowerCase()}`); }
   const headerText = await phone.locator(`${ROOT} .head`).innerText();
   check("sheet: header shows the hero and HP", headerText.includes(HERO) && headerText.includes(String(fixture.hp)), headerText.replace(/\s+/g, " "));
+  const stray = await phone.evaluate(ROOT => (document.querySelector(ROOT).shadowRoot.querySelector(".app").innerText.match(/\b(null|undefined|NaN|\[object Object\])\b/g) ?? []), ROOT);
+  check("sheet: no stray null or undefined anywhere on the pages", stray.length === 0, stray.join(", "));
+  const twice = state.sheet.items.filter((it, i, all) => all.some((o, j) => (j !== i) && (o.name === it.name)))
+    .map(it => `${it.name} [${it.type}${it.subtype ? `/${it.subtype}` : ""} ${it.id}]`);
+  info("sheet: items that share a name in the game's own data", twice.join("; ") || "none");
   await step("sheet: swiping moves between pages", async () => {
     await tab("Abilities");
     await phone.evaluate(ROOT => { const p = document.querySelector(ROOT).shadowRoot.querySelector(".pager"); p.scrollTo({ left: p.clientWidth, behavior: "instant" }); }, ROOT);
@@ -273,7 +288,18 @@ try {
       }
       const preferred = dlg.locator(`button[data-action="${prefer}"]`);
       const button = (await preferred.count()) ? preferred.first() : dlg.locator('button[type="submit"]').last();
-      if ( !(await button.count()) ) { writeFileSync(join(SHOTS, `dialog-${shotName ?? "unknown"}.html`), await dlg.evaluate(e => e.outerHTML)); break; }
+      if ( !answered && shotName ) writeFileSync(join(SHOTS, `${shotName}.html`), await dlg.evaluate(e => e.outerHTML));
+      if ( !(await button.count()) ) break;
+      if ( !answered && shotName ) {
+        // On top for real: a tap in the middle of the button, and of the window's close button, must land on them.
+        const reach = await dlg.evaluate((el, prefer) => {
+          const hit = b => { if ( !b ) return "missing"; const r = b.getBoundingClientRect(); const top = document.elementFromPoint(r.left + (r.width / 2), r.top + (r.height / 2));
+            return (top && (top === b || b.contains(top))) ? `ok ${Math.round(r.width)}x${Math.round(r.height)}` : `covered by ${top?.tagName}#${top?.id}`; };
+          return { answer: hit(el.querySelector(`button[data-action="${prefer}"]`) ?? [...el.querySelectorAll('button[type="submit"]')].at(-1)),
+            close: hit(el.querySelector('[data-action="close"]')) };
+        }, prefer);
+        check(`${shotName}: its buttons can be tapped`, reach.answer.startsWith("ok") && reach.close.startsWith("ok"), JSON.stringify(reach));
+      }
       await button.tap();
       answered++;
       await sleep(900);
@@ -375,10 +401,12 @@ try {
     check("hp: the desktop sees it", (await desk.evaluate(() => game.user.character.system.attributes.hp.value)) === fixture.hp - 3);
   });
   await step("hp: a change on the desktop reaches the phone", async () => {
-    await desk.evaluate(max => game.user.character.update({ "system.attributes.hp.value": max }), fixture.hp);
+    await desk.evaluate(hp => game.user.character.update({ "system.attributes.hp.value": hp }), fixture.hp - 1);
     await sleep(1500);
     const text = await phoneHp();
-    check("hp: a change on the desktop reaches the phone", text.replace(/\s+/g, "").startsWith(`${fixture.hp}/`), text);
+    check("hp: a change on the desktop reaches the phone", text.replace(/\s+/g, "").startsWith(`${fixture.hp - 1}/`), text);
+    await desk.evaluate(hp => game.user.character.update({ "system.attributes.hp.value": hp }), fixture.hp);
+    await sleep(1000);
   });
   await step("concentration: one prompt, not two", async () => {
     await desk.evaluate(() => game.user.character.createEmbeddedDocuments("ActiveEffect",
@@ -389,11 +417,11 @@ try {
     const head = await phone.locator(`${ROOT} .head`).innerText();
     check("sheet: the condition shows in the header", /concentrating/i.test(head), head.replace(/\s+/g, " "));
     let before = await messages();
-    await pad(4, ".harm");
+    await pad(2, ".harm");
     let got = await fresh(before, 1, 5000);
     check("concentration: HP lowered on the phone gives one prompt", got.length === 1, JSON.stringify(got));
     before = await messages();
-    await desk.evaluate(() => game.user.character.applyDamage(4));
+    await desk.evaluate(() => game.user.character.applyDamage(2));
     got = await fresh(before, 1, 5000);
     check("concentration: HP lowered on the desktop gives one prompt", got.length === 1, JSON.stringify(got));
     await desk.evaluate(() => game.user.character.deleteEmbeddedDocuments("ActiveEffect",

@@ -56,8 +56,9 @@ function extractItem(item) {
   const labels = item?.labels ?? {};
   const activities = list(sys.activities).map(extractActivity).filter(a => a.id);
   const usesMax = num(sys.uses?.max);
-  const legacyPrep = sys.preparation;
+  // dnd5e 5.1 moved these; the old field is only read when the new one is missing (reading it on 5.1+ logs a warning).
   let prepared = sys.prepared;
+  const legacyPrep = (prepared === undefined) ? sys.preparation : null;
   let method = sys.method;
   if ( (prepared === undefined) && legacyPrep ) {
     prepared = legacyPrep.mode === "always" ? 2 : (legacyPrep.prepared ? 1 : 0);
