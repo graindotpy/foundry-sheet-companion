@@ -383,3 +383,33 @@ test("a roll only the GM may see reaches the sheet with no numbers", () => {
   assert.equal(plainMessage({ ...blind, isContentVisible: undefined }).hidden, true);
   assert.equal(plainMessage({ ...blind, blind: false, isContentVisible: true }).rolls[0].total, 17);
 });
+
+test("the roll box: dnd5e's roll window reaches the sheet as data, and its answers go back without counting as new actions", async () => {
+  const { bridge, env, events, named } = started();
+  const sent = [];
+  // Before the page's window watcher is in place there is nothing to answer.
+  assert.deepEqual(await bridge.act("promptSet", { id: "w1", values: {} }), { ok: true, data: false });
+  assert.equal((await bridge.act("promptPress", { id: "w1", action: "normal" })).ok, false);
+  env.prompt = {
+    set: args => { sent.push(["set", args]); return true; },
+    press: args => { sent.push(["press", args]); if ( args.action === "gone" ) throw new Error("That roll is no longer waiting."); return true; },
+    cancel: args => { sent.push(["cancel", args]); return true; }
+  };
+  const prompt = { id: "w1", title: "Skill check", rolls: [], fields: [], buttons: [{ action: "normal", label: "Normal", primary: true }] };
+  bridge.setPrompt(prompt);
+  assert.deepEqual(bridge.prompt, prompt);
+  assert.deepEqual(events.at(-1), { type: "prompt", prompt });
+  assert.deepEqual(await bridge.act("promptSet", { id: "w1", values: { "roll.0.situational": "2" } }), { ok: true, data: true });
+  assert.deepEqual(await bridge.act("promptPress", { id: "w1", action: "advantage", values: { "roll.0.situational": "2" } }), { ok: true, data: true });
+  assert.deepEqual(await bridge.act("promptCancel", { id: "w1" }), { ok: true, data: true });
+  const refused = await bridge.act("promptPress", { id: "w1", action: "gone" });
+  assert.deepEqual(refused, { ok: false, error: "That roll is no longer waiting." });
+  assert.deepEqual(events.at(-1), { type: "toast", message: "That roll is no longer waiting.", level: "error" });
+  assert.deepEqual(sent.map(s => s[0]), ["set", "press", "cancel", "press"]);
+  assert.deepEqual(sent[1][1], { id: "w1", action: "advantage", values: { "roll.0.situational": "2" } });
+  // The roll they answer is already running (and bracketed): answering it starts nothing new.
+  assert.deepEqual(named("actionStart"), []);
+  bridge.setPrompt(null);
+  assert.equal(bridge.prompt, null);
+  assert.deepEqual(events.at(-1), { type: "prompt", prompt: null });
+});

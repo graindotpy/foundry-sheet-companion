@@ -1,10 +1,15 @@
 /**
  * dnd5e's own windows (roll options, casting choices, rests) reused on the phone.
- * While the sheet is running an action, any window Foundry opens is lifted above the sheet as a bottom panel.
- * Windows opened at any other time (a module's welcome message, say) stay covered by the sheet.
+ * While the sheet is running an action, any window Foundry opens is put to use: a roll window is kept out of sight
+ * and shown as the sheet's own roll box (see prompts.mjs); any other window is lifted above the sheet as a bottom
+ * panel. Windows opened at any other time (a module's welcome message, say) stay covered by the sheet.
  */
+import { isRollPrompt, readPrompt, fillPrompt, pressPrompt } from "./prompts.mjs";
+
 const GRACE_MS = 1500;
 const LIFTED = "sheet-companion-lifted";
+const MIRRORED = "sheet-companion-mirrored";
+const UNREADABLE_MS = 500;
 const WINDOW = ".application, .app.window-app, dialog";
 
 const CSS = `
@@ -27,6 +32,9 @@ html.sheet-companion-dialog #sheet-companion-scrim { display: block; }
   padding-inline: 48px !important; box-sizing: border-box !important; font-size: 19px !important;
 }
 .${LIFTED} .window-header .header-control { flex: 0 0 44px !important; width: 44px !important; min-width: 44px; }
+/* A roll window the sheet shows in its own way: still there for dnd5e to work in, but never seen or touched.
+   Its opacity is left alone: Foundry fades a window out as it closes and waits for that fade to end. */
+.${MIRRORED} { position: fixed !important; left: -10000px !important; top: 0 !important; visibility: hidden !important; pointer-events: none !important; }
 .${LIFTED} button, .${LIFTED} select, .${LIFTED} input:not([type="checkbox"]):not([type="radio"]) { min-height: 44px; font-size: 16px; }
 `;
 
@@ -51,7 +59,7 @@ export function isSizeComplaint(message, text, i18n) {
   return false;
 }
 
-export function installDialogs({ doc = document, onToast } = {}) {
+export function installDialogs({ doc = document, onToast, onPrompt } = {}) {
   let active = 0;
   const style = doc.createElement("style");
   style.id = "sheet-companion-page-style";
@@ -64,27 +72,80 @@ export function installDialogs({ doc = document, onToast } = {}) {
 
   const lifted = () => [...doc.querySelectorAll(`.${LIFTED}`)];
   const sync = () => doc.documentElement.classList.toggle("sheet-companion-dialog", lifted().length > 0);
+  const mirrored = () => [...doc.querySelectorAll(`.${MIRRORED}`)];
   const lift = el => {
     if ( !(el instanceof Element) || !el.matches(WINDOW) || el.closest("#interface, #sheet-companion-root") ) return;
-    el.classList.add(LIFTED);
+    if ( onPrompt && isRollPrompt(el) ) watch(el);
+    else el.classList.add(LIFTED);
+  };
+
+  /* ---------- a roll window shown as the sheet's own roll box ---------- */
+
+  let told = "null";
+  let telling = null;
+  /** Tell the sheet what the roll window (the newest, if dnd5e has two open) offers now, or that it has gone. */
+  const tell = () => {
+    telling = null;
+    const el = mirrored().at(-1);
+    let prompt = null;
+    try { prompt = el ? readPrompt(el) : null; } catch (err) { console.error("Sheet Companion | could not read the roll window", err); }
+    if ( el && !prompt?.buttons?.length ) {
+      // Its contents may still be on their way. After that, a window that can't be read, or that offers nothing
+      // to press, is shown as it is instead.
+      if ( Date.now() - (watchers.get(el)?.since ?? 0) < UNREADABLE_MS ) return soon();
+      watchers.get(el)?.watcher.disconnect();
+      watchers.delete(el);
+      el.classList.replace(MIRRORED, LIFTED);
+      sync();
+      return tell();
+    }
+    const json = JSON.stringify(prompt);
+    if ( json === told ) return;
+    told = json;
+    onPrompt(prompt);
+  };
+  const soon = () => { telling ??= setTimeout(tell, 20); };
+  const watchers = new Map();
+  /** dnd5e redraws the window as choices are made (the formula follows the bonus), so every change is read again. */
+  const watch = el => {
+    el.classList.add(MIRRORED);
+    const watcher = new MutationObserver(soon);
+    watcher.observe(el, { childList: true, subtree: true, characterData: true });
+    watchers.set(el, { watcher, since: Date.now() });
+    soon();
+  };
+  const current = id => {
+    const el = mirrored().at(-1);
+    return el && (!id || !el.id || (el.id === id)) ? el : null;
   };
 
   new MutationObserver(records => {
-    const wanted = (active > 0) || (lifted().length > 0);
+    const wanted = (active > 0) || (lifted().length > 0) || (mirrored().length > 0);
     for ( const record of records ) {
       if ( wanted ) record.addedNodes.forEach(lift);
+      record.removedNodes.forEach(el => {
+        const watched = watchers.get(el);
+        if ( !watched ) return;
+        watched.watcher.disconnect();
+        watchers.delete(el);
+        soon();
+      });
     }
     sync();
   }).observe(doc.body, { childList: true });
 
-  /** Close the top lifted window the way its own close button would. */
-  const closeTop = () => {
-    const el = lifted().at(-1);
-    if ( !el ) return false;
+  /** Close a window the way its own close button would. */
+  const close = el => {
     const app = globalThis.foundry?.applications?.instances?.get?.(el.id)
       ?? Object.values(globalThis.ui?.windows ?? {}).find(w => w.element?.[0] === el);
     if ( app?.close ) app.close();
     else (el.querySelector('[data-action="close"], .header-control.close, .close') ?? el).click?.();
+  };
+  /** Close the top lifted window. */
+  const closeTop = () => {
+    const el = lifted().at(-1);
+    if ( !el ) return false;
+    close(el);
     return true;
   };
   scrim.addEventListener("click", closeTop);
@@ -111,6 +172,28 @@ export function installDialogs({ doc = document, onToast } = {}) {
     /** dnd5e opens some follow-up windows (the attack roll after an attack is used) just after the call returns. */
     end() { setTimeout(() => { active = Math.max(0, active - 1); }, GRACE_MS); },
     back: closeTop,
-    get open() { return lifted().length > 0; }
+    get open() { return lifted().length > 0; },
+    /** The sheet's own roll box answering dnd5e's hidden roll window. `id` names the window the answer is for. */
+    prompt: {
+      set({ id, values } = {}) {
+        const el = current(id);
+        return !!el && fillPrompt(el, values);
+      },
+      press({ id, action, values } = {}) {
+        const el = current(id);
+        if ( !el ) throw new Error("That roll is no longer waiting.");
+        fillPrompt(el, values);
+        // What dnd5e says or opens as the roll goes through belongs to this answer, like any other action's.
+        active++;
+        setTimeout(() => { active = Math.max(0, active - 1); }, GRACE_MS);
+        if ( !pressPrompt(el, action) ) throw new Error("That choice is no longer offered.");
+        return true;
+      },
+      cancel({ id } = {}) {
+        const el = current(id);
+        if ( el ) close(el);
+        return !!el;
+      }
+    }
   };
 }

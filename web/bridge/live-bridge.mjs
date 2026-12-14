@@ -44,6 +44,8 @@ export class LiveBridge {
     this.status = "loading";
     this.sheet = null;
     this.rolls = [];
+    /** dnd5e's open roll window as plain data (bridge/prompts.mjs), or null. The sheet draws its own roll box from it. */
+    this.prompt = null;
     this.actions = createActions(env);
     this._subs = new Set();
     this._pending = new Set();
@@ -93,6 +95,12 @@ export class LiveBridge {
     if ( status === this.status ) return;
     this.status = status;
     this._emit({ type: "status", status });
+  }
+
+  /** dnd5e opened, changed or closed its roll window. */
+  setPrompt(prompt) {
+    this.prompt = prompt ?? null;
+    this._emit({ type: "prompt", prompt: this.prompt });
   }
 
   /** Re-read the character soon. A burst of changes gives one update. */

@@ -23,13 +23,19 @@ Needs Android 8 or newer with an up-to-date Android System WebView (Foundry 13 w
 ## Using it
 
 - Swipe between pages: Abilities, Skills, Actions, Spells, Inventory, Features and More.
-- Tap a brass chip to roll. dnd5e's own roll window comes up from the bottom (advantage, situational bonus).
-  Press and hold a chip to roll straight away with no window.
+- Tap a brass chip to roll. The roll box comes up from the bottom with dnd5e's own choices for that roll:
+  the formula, a situational bonus (the formula follows as you type), attack mode or damage type where the
+  roll has one, who sees it, and Advantage, Normal or Disadvantage (Critical Hit or Normal for damage).
+  Cancel calls the roll off. Press and hold a chip to roll straight away with no box.
+- The result goes up on a card at the top of the screen. Rolled from an item's box (to hit, then damage), the
+  results stay there together until you close the box. Otherwise the card stays until you tap it, roll again
+  or move to another page. Rolls you make at the desktop don't raise the card.
 - Tap an item or spell for its buttons (use, attack, damage) and description. Using a spell spends the slot,
   exactly as on the desktop sheet.
 - Tap the hit points to damage, heal or set temporary hit points.
 - More has short and long rest, who sees your rolls, and the connection.
-- Rolls land in the game's chat like any other roll of yours. The strip at the bottom shows your last result.
+- Rolls land in the game's chat like any other roll of yours. The strip at the bottom shows your last result;
+  tap it for the last ten.
 - A roll set to "GM only" shows as "?": the GM sees the result, you don't, the same as in Foundry.
 - Your user is greyed out on Foundry's join page while it is connected elsewhere. The app makes it selectable
   again on the phone. If you open the desktop second and find yourself greyed out there, tap More, Disconnect
@@ -52,6 +58,9 @@ The app is a thin shell around two web views.
   game's address, so they run inside the game page with no server changes.
 - The **bridge** (`web/bridge`) reads your character from the running game and turns it into plain data. Every
   roll calls dnd5e's own functions, so modifiers, chat cards and resource use are the system's, not a copy.
+  The roll box is dnd5e's own roll window at one remove: dnd5e opens its window as always, the bridge keeps it
+  out of sight, reads its choices into plain data for the sheet to draw, and fills it in and presses its
+  button when you answer. Casting and rest windows are still shown as dnd5e draws them, over the sheet.
 - The **sheet** (`web/ui`) draws that data and talks to the bridge only through `bridge.sheet`,
   `bridge.subscribe` and `bridge.act`.
 - The **local view** shows the address form, the last-known sheet and connection errors before the game is up.
@@ -79,7 +88,8 @@ docs/           the plan
 - `npm run check` parses every script.
 - `npm run preview` serves the sheet on a canned character at http://127.0.0.1:8123/local.html?preview=1.
 - `node tools/smoke.mjs` runs the whole web half against a pretend game page in headless Chromium (needs
-  Playwright): loader, join page, boot, a roll through a game window, hit points, the saved sheet.
+  Playwright): loader, join page, boot, a roll through the roll box, the result card, a game window, hit
+  points, the saved sheet.
 - `node tests/live/run-live.mjs sc1` runs the live test against a private Foundry instance made with
   FoundryKeeper's `fk-live` tool: a real player logged in on a desktop page and a phone-sized page at once.
 - `cd android && ./gradlew assembleDebug` builds a debug APK (JDK 17 or newer and the Android SDK). CI builds the

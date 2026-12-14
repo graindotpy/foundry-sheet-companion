@@ -19,18 +19,65 @@ import { fakeActor, CONFIG_DND5E } from "/fixtures/fake-actor.mjs";
 const actor = fakeActor();
 actor.type = "character"; actor.isOwner = true;
 const items = actor.items; actor.items = Object.assign(items, { get: id => items.find(i => i.id === id) });
-const ask = () => new Promise(done => {
+// dnd5e's roll window, in the shape dnd5e 5 gives it: a title, one formula with its bonus field, the roll mode and
+// three answers. Like the real one it redraws the formula part (bonus field included) when anything in it changes.
+let wins = 0;
+const ask = (title, base) => new Promise(done => {
   const win = document.createElement("dialog");
+  win.id = "roll-configuration-" + (++wins);
   win.className = "application dnd5e2 roll-configuration";
   win.style.cssText = "z-index: 101; width: 390px; left: 0; top: 240px; position: absolute;";
-  win.innerHTML = '<button type="button" data-action="close">Close</button><button type="submit" data-action="normal">Normal</button>';
-  win.querySelector('[data-action="normal"]').addEventListener("click", () => { win.remove(); done(true); });
+  win.innerHTML = '<header class="window-header"><h1 class="window-title">' + title + '</h1><h2 class="window-subtitle">Akra Stonehammer</h2>'
+    + '<button type="button" class="header-control" data-action="close">x</button></header>'
+    + '<form class="window-content"><div class="rolls"></div>'
+    + '<fieldset><div class="form-group"><label>Roll Mode</label><div class="form-fields"><select name="rollMode">'
+    + '<option value="publicroll" selected>Public Roll</option><option value="gmroll">Private GM Roll</option><option value="blindroll">Blind GM Roll</option><option value="selfroll">Self Roll</option>'
+    + '</select></div></div></fieldset>'
+    + '<nav class="dialog-buttons"><button type="submit" data-action="advantage">Advantage</button><button type="submit" data-action="normal" autofocus>Normal</button>'
+    + '<button type="submit" data-action="disadvantage">Disadvantage</button></nav></form>';
+  const form = win.querySelector("form");
+  const draw = bonus => {
+    win.querySelector(".rolls").innerHTML = '<ul class="formulas unlist"><li><div class="formula-line"><span class="formula"></span><span class="label">Formula</span></div>'
+      + '<div class="form-group"><input type="text" name="roll.0.situational" placeholder="Situational Bonus"></div></li></ul>';
+    win.querySelector(".formula").textContent = base + (bonus ? " + " + bonus : "");
+    win.querySelector("input").value = bonus;
+  };
+  draw("");
+  form.addEventListener("change", () => { const bonus = form.elements["roll.0.situational"].value.trim(); window.redraws = (window.redraws ?? 0) + 1; setTimeout(() => draw(bonus), 10); });
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    const answer = { action: event.submitter?.dataset.action, bonus: form.elements["roll.0.situational"].value.trim(), rollMode: form.elements.rollMode.value };
+    win.remove(); done(answer);
+  });
+  win.querySelector('[data-action="close"]').addEventListener("click", () => { win.remove(); done(null); });
+  document.body.appendChild(win);
+  win.show();
+});
+// A window that is not a roll (dnd5e's rest window): the sheet lifts it over itself as it is.
+const rest = () => new Promise(done => {
+  const win = document.createElement("dialog");
+  win.id = "short-rest";
+  win.className = "application dnd5e2 rest";
+  win.style.cssText = "z-index: 101; width: 390px; left: 0; top: 240px; position: absolute;";
+  win.innerHTML = '<button type="button" data-action="close">Close</button><button type="submit" data-action="rest">Rest</button>';
+  win.querySelector('[data-action="rest"]').addEventListener("click", () => { win.remove(); window.rested = (window.rested ?? 0) + 1; done(true); });
   win.querySelector('[data-action="close"]').addEventListener("click", () => { win.remove(); done(false); });
   document.body.appendChild(win);
   win.show();
 });
-actor.rollSkill = async (config, dialog) => { if ( (dialog?.configure !== false) && !(await ask()) ) return null; window.rolled = (window.rolled ?? 0) + 1; hooks.createChatMessage?.forEach(fn => fn({ id: "m" + window.rolled, author: { id: "u1" }, flavor: "Skill check",
-  flags: { dnd5e: { roll: { type: "skill" } } }, rolls: [{ total: 14, formula: "1d20 + 2", dice: [{ faces: 20, results: [{ result: 12, active: true }] }] }] })); };
+actor.shortRest = () => rest();
+actor.rollSkill = async (config, dialog) => {
+  const answer = dialog?.configure === false ? { action: "normal", bonus: "", rollMode: "publicroll" } : await ask("Skill check", "1d20 + 2");
+  if ( !answer ) return null;
+  window.rolled = (window.rolled ?? 0) + 1;
+  window.lastRoll = answer;
+  const extra = Number(answer.bonus) || 0;
+  hooks.createChatMessage?.forEach(fn => fn({ id: "m" + window.rolled, author: { id: "u1" }, flavor: "Skill check",
+    flags: { dnd5e: { roll: { type: "skill" } } }, rolls: [{ total: 14 + extra, formula: "1d20 + 2" + (extra ? " + " + extra : ""), dice: [{ faces: 20, results: [{ result: 12, active: true }] }] }] }));
+};
+// The same user rolling at the desktop: the message reaches this client like any other.
+window.elsewhere = () => hooks.createChatMessage?.forEach(fn => fn({ id: "desk1", author: { id: "u1" }, flavor: "Desk roll",
+  flags: { dnd5e: { roll: { type: "skill" } } }, rolls: [{ total: 9, formula: "1d20 + 2", dice: [{ faces: 20, results: [{ result: 7, active: true }] }] }] }));
 actor.update = async changes => { Object.entries(changes).forEach(([k, v]) => { if ( k === "system.attributes.hp.value" ) actor.system.attributes.hp.value = v; if ( k === "system.attributes.hp.temp" ) actor.system.attributes.hp.temp = v ?? 0; }); hooks.updateActor?.forEach(fn => fn(actor)); };
 actor.challengeConcentration = async () => {};
 const hooks = {};

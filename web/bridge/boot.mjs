@@ -45,7 +45,8 @@ export async function bootGame(host) {
   const game = globalThis.game;
   const env = createFoundryEnv();
   const bridge = new LiveBridge(env);
-  const dialogs = installDialogs({ onToast: (message, level) => bridge.toast(message, level) });
+  const dialogs = installDialogs({ onToast: (message, level) => bridge.toast(message, level), onPrompt: prompt => bridge.setPrompt(prompt) });
+  env.prompt = dialogs.prompt;
   env.actionStart = () => dialogs.start();
   env.actionEnd = () => dialogs.end();
   const guarded = installGuard({ socket: game.socket, getUsers: () => game.users.contents, userId: game.user.id });
