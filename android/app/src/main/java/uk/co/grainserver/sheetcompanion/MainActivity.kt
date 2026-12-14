@@ -2,6 +2,7 @@ package uk.co.grainserver.sheetcompanion
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -14,11 +15,13 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
+import android.webkit.HttpAuthHandler
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
@@ -28,7 +31,12 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.WebViewDatabase
+import android.widget.CheckBox
+import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -72,6 +80,14 @@ class MainActivity : Activity() {
     private var releasedInBackground = false
     private var stoppedAt = 0L
     private val releaseWhenIdle = Runnable { releaseGame(inBackground = true) }
+
+    /** The open "this address asks for a username and password" window, and the requests waiting on its answer. */
+    private var gateDialog: AlertDialog? = null
+    private val gateWaiting = mutableListOf<HttpAuthHandler>()
+    /** What was typed there, by host and realm, for as long as the app runs ("Remember" also saves it on the phone). */
+    private val gateMemory = mutableMapOf<String, Pair<String, String>>()
+    /** Requests answered without asking since the game was last opened: a stop against answering in a circle. */
+    private var gateSilent = 0
 
     @Volatile private var updateUrl = ""
 
@@ -127,6 +143,7 @@ class MainActivity : Activity() {
         }
         registerLoader(originOf(Uri.parse(url)))
         gameUp = true
+        gateSilent = 0
         addLog("app", "Opening $url/game")
         game.loadUrl("$url/game")
     }
@@ -169,6 +186,7 @@ class MainActivity : Activity() {
 
     private fun blankGame() {
         gameUp = false
+        closeGate()
         game.stopLoading()
         game.loadUrl("about:blank")
     }
@@ -235,6 +253,10 @@ class MainActivity : Activity() {
                 fail("${getString(R.string.error_unreachable)} (error ${response.statusCode})")
             }
 
+            override fun onReceivedHttpAuthRequest(view: WebView, handler: HttpAuthHandler, host: String, realm: String) {
+                onGate(handler, host, realm)
+            }
+
             override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
                 handler.cancel()
                 if (gameUp && error.url != null && originOf(Uri.parse(error.url)) == loaderOrigin) {
@@ -244,6 +266,102 @@ class MainActivity : Activity() {
 
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean = rebuildAfterCrash()
         }
+    }
+
+    /* ---------- A username and password in front of the game ---------- */
+
+    /**
+     * Some games sit behind a web server that asks for a username and password of its own (HTTP authentication)
+     * before anything of Foundry is reached. A browser shows a small window for that, and so does the app. It
+     * answers only for the game's own address. This is not the Foundry password, which the app never keeps.
+     */
+    private fun onGate(handler: HttpAuthHandler, host: String, realm: String) {
+        if (!gameUp || host != Uri.parse(loaderOrigin).host) {
+            handler.cancel()
+            return
+        }
+        // One window at a time: requests that arrive while it is open get the same answer.
+        if (gateDialog != null) {
+            gateWaiting.add(handler)
+            return
+        }
+        val key = "$host\n$realm"
+        val saved = WebViewDatabase.getInstance(this).getHttpAuthUsernamePassword(host, realm)
+        val known = gateMemory[key] ?: saved?.takeIf { it.size == 2 && it[0] != null }?.let { it[0] to it[1].orEmpty() }
+        // False once the server has refused, for this request, the details the web view holds for it.
+        val untried = handler.useHttpAuthUsernamePassword() && gateSilent < MAX_SILENT_ANSWERS
+        if (known != null && untried) {
+            gateSilent++
+            handler.proceed(known.first, known.second)
+            return
+        }
+        gateMemory.remove(key)
+        askGate(handler, host, realm, refused = known != null, user = known?.first.orEmpty())
+    }
+
+    private fun askGate(handler: HttpAuthHandler, host: String, realm: String, refused: Boolean, user: String) {
+        addLog("app", if (refused) "The address's own login was refused" else "The address asks for a username and password")
+        val pad = (20 * resources.displayMetrics.density).toInt()
+        val note = TextView(this).apply {
+            text = getString(if (refused) R.string.gate_refused else R.string.gate_text, host)
+        }
+        val name = EditText(this).apply {
+            hint = getString(R.string.gate_user)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            setSingleLine()
+            setText(user)
+        }
+        val word = EditText(this).apply {
+            hint = getString(R.string.gate_password)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine()
+        }
+        val keep = CheckBox(this).apply {
+            text = getString(R.string.gate_remember)
+            isChecked = true
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, 0)
+            addView(note)
+            addView(name)
+            addView(word)
+            addView(keep)
+        }
+        gateWaiting.add(handler)
+        gateDialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(R.string.gate_title)
+            .setView(box)
+            .setCancelable(false)
+            .setPositiveButton(R.string.gate_connect) { _, _ ->
+                val answer = name.text.toString() to word.text.toString()
+                val store = WebViewDatabase.getInstance(this)
+                if (keep.isChecked) store.setHttpAuthUsernamePassword(host, realm, answer.first, answer.second)
+                else store.clearHttpAuthUsernamePassword()
+                gateMemory["$host\n$realm"] = answer
+                gateSilent = 0
+                gateDialog = null
+                val waiting = gateWaiting.toList()
+                gateWaiting.clear()
+                waiting.forEach { it.proceed(answer.first, answer.second) }
+            }
+            .setNegativeButton(R.string.gate_cancel) { _, _ ->
+                gateDialog = null
+                closeGate()
+                fail(getString(R.string.error_gate))
+            }
+            .show()
+        (if (user.isEmpty()) name else word).requestFocus()
+    }
+
+    /** Take the window down without an answer (cancelled, or the app left the game while it was open). */
+    private fun closeGate() {
+        val dialog = gateDialog
+        val waiting = gateWaiting.toList()
+        gateDialog = null
+        gateWaiting.clear()
+        waiting.forEach { try { it.cancel() } catch (err: Exception) { /* the request is already gone */ } }
+        try { dialog?.dismiss() } catch (err: Exception) { /* the window is already gone */ }
     }
 
     /** Add web/loader.js to every page of the game's own address, before the page's scripts. */
@@ -400,7 +518,12 @@ class MainActivity : Activity() {
 
     private fun saveServerUrl(url: String) {
         val old = serverUrl()
-        if (url != old) snapshotFile().delete() // the last-known sheet belongs to the old game
+        if (url != old) {
+            snapshotFile().delete() // the last-known sheet belongs to the old game
+            // So does a saved username and password for the old address's own login.
+            WebViewDatabase.getInstance(this).clearHttpAuthUsernamePassword()
+            gateMemory.clear()
+        }
         val edit = prefs.edit().putString("serverUrl", url)
         if (old.isNotEmpty()) edit.putString("lastServerUrl", old) // offered again on the setup page
         edit.apply()
@@ -447,6 +570,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         ui.removeCallbacksAndMessages(null)
+        closeGate()
         root.removeAllViews()
         game.destroy()
         local.destroy()
@@ -511,6 +635,7 @@ class MainActivity : Activity() {
         private const val MAX_LOG_LINES = 300
         private const val MAX_SNAPSHOT = 4_000_000
         private const val MAX_CRASHES = 3
+        private const val MAX_SILENT_ANSWERS = 100
         private const val CRASH_WINDOW_MS = 60_000L
         private val recentCrashes = mutableListOf<Long>()
 

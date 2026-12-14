@@ -56,10 +56,14 @@ setTimeout(() => { window.game.ready = true; }, 400);
 /**
  * @param {object} [options]
  * @param {boolean} [options.login]  Send /game to /join until the join form has been submitted, like Foundry.
+ * @param {{user: string, password: string}} [options.gate]  Ask for this username and password (HTTP Basic) before
+ *   anything else, like a web server that guards the game's address.
  * @returns {Promise<{base: string, port: number, close: Function}>}
  */
-export async function startFakeGame({ login = false, port = 0 } = {}) {
+export async function startFakeGame({ login = false, port = 0, gate = null } = {}) {
+  const pass = gate ? `Basic ${Buffer.from(`${gate.user}:${gate.password}`).toString("base64")}` : "";
   const server = createServer((req, res) => {
+    if ( gate && (req.headers.authorization !== pass) ) { res.writeHead(401, { "www-authenticate": 'Basic realm="restricted"', "content-length": 0 }); return res.end(); }
     const path = new URL(req.url, "http://x").pathname;
     const html = body => { res.writeHead(200, { "content-type": "text/html", "cache-control": "no-store" }); res.end(body); };
     if ( path === "/join" ) return html(JOIN);

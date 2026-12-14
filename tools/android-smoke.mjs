@@ -8,7 +8,9 @@
  *
  * On an emulator the host's 127.0.0.1 is 10.0.2.2. On a real phone the test uses `adb reverse`, so the phone's own
  * 127.0.0.1 leads back to this computer over the USB cable. Env: GAME_HOST and GAME_PORT to override, SLOW=<n> to
- * stretch every wait, KEEP=1 to leave the app installed afterwards. The app's data is wiped at the start.
+ * stretch every wait, KEEP=1 to leave the app installed afterwards, GATE=1 to put a username and password in front of
+ * the pretend game, PKG=<id> for a build with another id. The app's data is wiped at the start. A debug build has its
+ * own id (…sheetcompanion.debug), so the released app on the same phone is left alone.
  */
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
@@ -30,7 +32,11 @@ function loadPlaywright() {
 const { _android: android } = loadPlaywright();
 const REPO = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const APK = resolve(process.argv[2] ?? join(REPO, "android/app/build/outputs/apk/debug/app-debug.apk"));
-const PKG = "uk.co.grainserver.sheetcompanion";
+// A debug build has its own id, so it installs beside the released app. PKG=<id> overrides the guess from the file name.
+const PKG = process.env.PKG ?? (/release/.test(APK) ? "uk.co.grainserver.sheetcompanion" : "uk.co.grainserver.sheetcompanion.debug");
+const ACTIVITY = `${PKG}/uk.co.grainserver.sheetcompanion.MainActivity`;
+// GATE=1 puts a username and password (HTTP Basic) in front of the pretend game, to prove the app's own prompt.
+const GATE = process.env.GATE ? { user: "gatekeeper", password: "open sesame" } : null;
 const SHOTS = join(REPO, ".shots", "android");
 const SLOW = Number(process.env.SLOW ?? 1); // raise on an emulator without hardware acceleration
 const adbBin = process.env.ADB ?? (process.env.ANDROID_HOME ? join(process.env.ANDROID_HOME, "platform-tools", "adb") : "adb");
@@ -43,7 +49,7 @@ const info = (name, detail) => console.log(`INFO  ${name}  ${detail}`);
 if ( !existsSync(APK) ) { console.error(`No APK at ${APK}. Build one first: cd android && ./gradlew assembleDebug`); process.exit(2); }
 mkdirSync(SHOTS, { recursive: true });
 
-const game = await startFakeGame({ login: true, port: Number(process.env.GAME_PORT ?? 0) });
+const game = await startFakeGame({ login: true, port: Number(process.env.GAME_PORT ?? 0), gate: GATE });
 let address = "";
 let reversed = false;
 let device;
@@ -58,7 +64,7 @@ try {
 
   adb("install", "-r", APK);
   adb("shell", "pm", "clear", PKG);
-  const launch = () => adb("shell", "am", "start", "-n", `${PKG}/.MainActivity`);
+  const launch = () => adb("shell", "am", "start", "-n", ACTIVITY);
   const shot = async name => writeFileSync(join(SHOTS, `${name}.png`), await device.screenshot());
   /** The two web views as Playwright pages. The local one lives on the app's own pretend address. */
   let context = null;
@@ -81,7 +87,7 @@ try {
   };
   /** Which web view is in front, from the activity's own view list (flags start "V" visible or "G" gone). The local one is added last. */
   const front = () => {
-    const views = adb("shell", "dumpsys", "activity", `${PKG}/.MainActivity`).split("\n").filter(l => /android\.webkit\.WebView\{/.test(l));
+    const views = adb("shell", "dumpsys", "activity", ACTIVITY).split("\n").filter(l => /android\.webkit\.WebView\{/.test(l));
     const localGone = /WebView\{[0-9a-f]+ G/.test(views.at(-1) ?? "");
     return views.length < 2 ? `unknown (${views.length} views)` : (localGone ? "game" : "local");
   };
@@ -91,7 +97,7 @@ try {
   const local = await until("the setup page", async () => (await pages()).local);
   await local.waitForSelector("#setup.show");
   check("first run: the app asks for the game address", (await local.locator("#setup-title").innerText()).includes("Where is your game"));
-  check("first run: the app reports its version", /^\d+\.\d+\.\d+$/.test(await local.evaluate(() => globalThis.SheetCompanionHost.getAppVersion())),
+  check("first run: the app reports its version", /^\d+\.\d+\.\d+(-test)?$/.test(await local.evaluate(() => globalThis.SheetCompanionHost.getAppVersion())),
     await local.evaluate(() => globalThis.SheetCompanionHost.getAppVersion()));
   await shot("1-setup");
   await local.fill("#address", "not an address");
@@ -99,6 +105,20 @@ try {
   check("first run: a bad address is refused with a reason", (await local.locator("#setup-error").innerText()).length > 10);
   await local.fill("#address", address);
   await local.locator("#connect").click();
+
+  /* ---------- the address's own login, when it has one ---------- */
+  if ( GATE ) {
+    const field = text => ({ clazz: "android.widget.EditText", text });
+    await device.wait({ text: "This address is locked" });
+    await shot("1b-gate");
+    await device.fill(field("Username"), GATE.user);
+    await device.fill(field("Password"), "wrong");
+    await device.tap({ text: "Connect" });
+    await device.wait({ textMatches: ".*refused that username or password.*" });
+    check("gate: a wrong password is refused and asked for again", true);
+    await device.fill(field("Password"), GATE.password);
+    await device.tap({ text: "Connect" });
+  }
 
   /* ---------- join, then the live sheet ---------- */
   const gamePage = await until("the game view to open the join page", async () => { const g = (await pages()).game; return g && /\/join$/.test(new URL(g.url()).pathname) ? g : null; });
@@ -152,7 +172,7 @@ try {
   launch();
   const again = await until("the game view after a restart", async () => (await pages()).game, 90000);
   await until("the sheet to go live again", () => again.evaluate(() => globalThis.__sheetCompanion?.bridge?.status === "live"), 120000);
-  check("restart: straight back to the live sheet, no second login", /\/game$/.test(new URL(again.url()).pathname));
+  check(`restart: straight back to the live sheet, no second login${GATE ? ", and the address's own login is remembered" : ""}`, /\/game$/.test(new URL(again.url()).pathname));
   await shot("4-restart");
 
   /* ---------- disconnect and reconnect ---------- */

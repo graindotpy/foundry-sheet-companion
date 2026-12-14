@@ -5,4 +5,13 @@
     <string name="error_failed">The game did not finish loading. Check your connection and try again.</string>
     <string name="error_unreachable">The game didn\'t answer at that address.</string>
     <string name="error_certificate">The game\'s security certificate isn\'t trusted by this phone, so the app won\'t connect to it.</string>
+    <string name="error_gate">This address asks for a username and password of its own before it shows the game. Try again to enter them.</string>
+    <string name="gate_title">This address is locked</string>
+    <string name="gate_text">%1$s asks for a username and password before it shows the game. This is the address\'s own login, not your Foundry user.</string>
+    <string name="gate_refused">%1$s refused that username or password. Check them and try again.</string>
+    <string name="gate_user">Username</string>
+    <string name="gate_password">Password</string>
+    <string name="gate_remember">Remember on this phone</string>
+    <string name="gate_connect">Connect</string>
+    <string name="gate_cancel">Cancel</string>
 </resources>
