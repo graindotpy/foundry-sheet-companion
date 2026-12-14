@@ -119,7 +119,7 @@ test("a to-hit number shows on weapons, not on pack items that can also be swung
   const weapon = sheet.items.find(i => i.type === "weapon");
   assert.ok(weapon?.toHit, "the fixture's weapon has a to-hit");
   sheet.items.push({ ...weapon, id: "torch", name: "Torch", type: "consumable", toHit: "-1", uses: { value: 1, max: 1 } });
-  const rows = buildPages(sheet).pages.flatMap(p => (p.groups ?? []).flatMap(g => g.rows ?? []));
+  const rows = buildPages(sheet).pages.flatMap(p => (p.groups ?? []).flatMap(g => g.items ?? []));
   assert.equal(rows.find(r => r.id === weapon.id).toHit, weapon.toHit);
   assert.equal(rows.find(r => r.id === "torch").toHit, "");
 });
