@@ -49,7 +49,7 @@
 | `web/bridge/guard.mjs` | Same-user double-fire guard for the phone client. |
 | `web/bridge/dialogs.mjs` | Lifts dnd5e windows opened during an action as a bottom panel. |
 | `web/bridge/join.mjs` | Join page: enable the greyed-out user, phone CSS. |
-| `web/ui/*.mjs`, `web/ui/pages/*.mjs`, `web/ui/styles.css` | The sheet. `mount(rootEl, bridge, host)`. |
+| `web/ui/*.mjs` (`app`, `pages`, `panels`, `pager`, `dom`), `web/ui/styles.css` | The sheet. `mount(rootEl, bridge, host, opts)`. |
 | `web/local.html`, `web/local.mjs` | Local web view: game address, last-known sheet, errors. Also the dev preview. |
 | `tests/*.test.mjs`, `tests/fixtures/` | Unit tests. |
 | `tests/live/run-live.mjs` | Live test on an fk-live instance (Adam-PC). |
@@ -114,7 +114,7 @@ log(line) getLog() copyText(text) openExternal(url) getAppVersion() getUpdateUrl
 
 **Files:** `web/bridge/live-bridge.mjs`, `web/bridge/actions.mjs`, `web/bridge/snapshot-bridge.mjs`, `web/bridge/guard.mjs`, `web/host.mjs`, `tests/bridge.test.mjs`
 
-- [ ] Tests with a fake `env` (fake `Hooks`, fake actor): `act` when status is `offline` resolves `{ok:false,error}` and calls nothing; two overlapping `act` calls run one at a time; an action that throws resolves `{ok:false}` and emits a `toast`; a hook burst of 5 updates emits one `sheet` event (50 ms debounce); `applyHp{mode:"damage",amount:5}` calls `actor.applyDamage` with `concentrationCheck:false` in the update options and then `challengeConcentration` once when the actor is concentrating; `SnapshotBridge.act` always resolves `{ok:false}`.
+- [ ] Tests with a fake `env` (fake `Hooks`, fake actor): `act` when status is `offline` resolves `{ok:false,error}` and calls nothing; a second identical `act` call while the first is pending is dropped (a double tap rolls once); an action that throws resolves `{ok:false}` and emits a `toast`; a hook burst of 5 updates emits one `sheet` event (50 ms debounce); `applyHp{mode:"damage",amount:5}` calls `actor.applyDamage` with `concentrationCheck:false` in the update options and then `challengeConcentration` once when the actor is concentrating; `SnapshotBridge.act` always resolves `{ok:false}`.
 - [ ] Implement. `fast:true` passes `{configure:false}` as the dialog argument. Spell templates: `useItem` passes `create:{measuredTemplate:false}`. With `midi-qol` or `ready-set-roll-5e` active, RawSheet `automation` is true and the UI hides Attack and Damage.
 - [ ] `guard.mjs`: wraps the socket so a `modifyDocument` broadcast that carries this user's own id but was not requested by this client is attributed to another user on this client, which stops dnd5e's "my own change" automation running a second time here. Enabled only when the live test proves it (Task 7).
 - [ ] Commit.
