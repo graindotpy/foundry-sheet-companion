@@ -81,9 +81,15 @@ class MainActivity : Activity() {
     private var stoppedAt = 0L
     private val releaseWhenIdle = Runnable { releaseGame(inBackground = true) }
 
-    /** The open "this address asks for a username and password" window, and the requests waiting on its answer. */
+    /** A request the game's address answered with "who are you?": the realm is the server's name for what it guards. */
+    private class GateRequest(val handler: HttpAuthHandler, val host: String, val realm: String) {
+        val key get() = "$host\n$realm"
+    }
+
+    /** The open "this address asks for a username and password" window, what it asks for, and the requests waiting. */
     private var gateDialog: AlertDialog? = null
-    private val gateWaiting = mutableListOf<HttpAuthHandler>()
+    private var gateKey = ""
+    private val gateWaiting = mutableListOf<GateRequest>()
     /** What was typed there, by host and realm, for as long as the app runs ("Remember" also saves it on the phone). */
     private val gateMemory = mutableMapOf<String, Pair<String, String>>()
     /** Requests answered without asking since the game was last opened: a stop against answering in a circle. */
@@ -280,9 +286,10 @@ class MainActivity : Activity() {
             handler.cancel()
             return
         }
-        // One window at a time: requests that arrive while it is open get the same answer.
+        // One window at a time. Requests that arrive while it is open wait: those for the same realm get its answer,
+        // and any for another realm are asked about in their own right afterwards.
         if (gateDialog != null) {
-            gateWaiting.add(handler)
+            gateWaiting.add(GateRequest(handler, host, realm))
             return
         }
         val key = "$host\n$realm"
@@ -328,7 +335,8 @@ class MainActivity : Activity() {
             addView(word)
             addView(keep)
         }
-        gateWaiting.add(handler)
+        gateWaiting.add(0, GateRequest(handler, host, realm))
+        gateKey = "$host\n$realm"
         gateDialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(R.string.gate_title)
             .setView(box)
@@ -338,12 +346,15 @@ class MainActivity : Activity() {
                 val store = WebViewDatabase.getInstance(this)
                 if (keep.isChecked) store.setHttpAuthUsernamePassword(host, realm, answer.first, answer.second)
                 else store.clearHttpAuthUsernamePassword()
-                gateMemory["$host\n$realm"] = answer
+                gateMemory[gateKey] = answer
                 gateSilent = 0
                 gateDialog = null
                 val waiting = gateWaiting.toList()
                 gateWaiting.clear()
-                waiting.forEach { it.proceed(answer.first, answer.second) }
+                val (same, others) = waiting.partition { it.key == gateKey }
+                same.forEach { it.handler.proceed(answer.first, answer.second) }
+                // A different realm is a different lock: it never gets this answer, it gets its own question.
+                others.forEach { onGate(it.handler, it.host, it.realm) }
             }
             .setNegativeButton(R.string.gate_cancel) { _, _ ->
                 gateDialog = null
@@ -360,7 +371,7 @@ class MainActivity : Activity() {
         val waiting = gateWaiting.toList()
         gateDialog = null
         gateWaiting.clear()
-        waiting.forEach { try { it.cancel() } catch (err: Exception) { /* the request is already gone */ } }
+        waiting.forEach { try { it.handler.cancel() } catch (err: Exception) { /* the request is already gone */ } }
         try { dialog?.dismiss() } catch (err: Exception) { /* the window is already gone */ }
     }
 
