@@ -28,10 +28,11 @@ test("pages come in the agreed order", () => {
 test("header", () => {
   const { header } = buildPages(raw());
   assert.equal(header.name, "Akra Stonehammer");
-  assert.equal(header.subtitle, "Hill Dwarf · Cleric 5");
+  assert.equal(header.subtitle, "Hill Dwarf Cleric 5");
   assert.deepEqual(header.hp, { value: 31, max: 38, temp: 5 });
   assert.equal(header.init, "-1");
-  assert.deepEqual(header.conditions, ["Bless"]);
+  assert.deepEqual(header.conditions, []);
+  assert.deepEqual(header.concentration, ["Bless"]);
   assert.equal(header.down, false);
 });
 

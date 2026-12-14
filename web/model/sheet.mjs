@@ -42,7 +42,7 @@ function itemRow(item, automation) {
     name: item.name,
     img: item.img,
     kind: item.type,
-    meta: meta.join(" · "),
+    meta: meta.join(", "),
     toHit: item.toHit || "",
     damage: item.damage || "",
     uses: item.uses ?? null,
@@ -70,7 +70,7 @@ function actionGroup(item) {
 
 function subtitle(raw) {
   const classes = arr(raw.classes).map(c => `${c.name} ${c.levels}`).join(" / ");
-  return [raw.species, classes || (raw.level ? `Level ${raw.level}` : "")].filter(Boolean).join(" · ");
+  return [raw.species, classes || (raw.level ? `Level ${raw.level}` : "")].filter(Boolean).join(" ");
 }
 
 /**
@@ -90,7 +90,7 @@ export function buildPages(raw) {
     hp: { value: hp.value ?? 0, max: hp.max ?? 0, temp: hp.temp ?? 0 },
     ac: raw.ac ?? 0,
     init: signed(raw.init ?? 0),
-    conditions: arr(raw.conditions).map(c => c.name).filter(Boolean),
+    conditions: arr(raw.conditions).map(c => c.name).filter(n => n && !arr(raw.concentration).includes(n)),
     concentration: arr(raw.concentration),
     down: (hp.max > 0) && (hp.value <= 0)
   };
