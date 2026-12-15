@@ -78,14 +78,16 @@ function subtitle(raw) {
  * @param {object} raw  RawSheet. Anything missing is treated as empty.
  * @returns {{header:object, pages:Array<{id:string,title:string}>}}
  */
-export function buildPages(raw) {
+export function buildPages(raw, encounter = null) {
   raw = raw ?? {};
   const items = arr(raw.items);
   const automation = !!raw.automation;
   const hp = raw.hp ?? { value: 0, max: 0, temp: 0 };
 
   const header = {
-    name: raw.name || "No character",
+    name: raw.name || (raw.noCharacter && raw.userName) || "No character",
+    // A login with no character (a GM, usually) has no hit points or initiative to show: the header is its name only.
+    bare: !!raw.noCharacter,
     subtitle: subtitle(raw),
     img: raw.img || "",
     hp: { value: hp.value ?? 0, max: hp.max ?? 0, temp: hp.temp ?? 0 },
@@ -199,18 +201,57 @@ export function buildPages(raw) {
     languages: arr(raw.languages)
   });
 
+  // A login with no character has no character pages at all.
+  if ( raw.noCharacter ) pages.length = 0;
+  if ( raw.noCharacter ) header.subtitle = raw.gm ? "Game Master" : "No character is assigned to you";
+
+  pages.push(encounterPage(encounter));
+
   // More
   pages.push({
     id: "more",
     title: "More",
     rollMode: raw.rollMode || "publicroll",
     actorId: raw.actorId || "",
-    characters: arr(raw.characters),
+    /** No character: nothing to rest or roll, and a GM (who owns every character) is not offered one to play. */
+    bare: !!raw.noCharacter,
+    characters: raw.noCharacter ? [] : arr(raw.characters),
     versions: raw.versions ?? { foundry: "", system: "" },
     automation
   });
 
   return { header, pages };
+}
+
+/**
+ * The Encounter page: the running combat as the bridge read it (bridge/extract-encounter.mjs), ready to draw.
+ * @param {object|null} enc
+ */
+export function encounterPage(enc) {
+  const rows = arr(enc?.combatants).map(c => {
+    const hp = c?.hp ? { value: c.hp.value ?? 0, max: c.hp.max ?? 0, temp: c.hp.temp ?? 0 } : null;
+    if ( hp ) {
+      hp.pct = hp.max > 0 ? Math.round(100 * Math.min(1, Math.max(0, hp.value / hp.max))) : 0;
+      hp.state = (hp.max > 0) && (hp.value <= 0) ? "down" : hp.pct <= 50 ? "hurt" : "";
+    }
+    return {
+      id: String(c?.id ?? ""), name: String(c?.name || "Unknown"), initiative: String(c?.initiative ?? "") || "–",
+      active: !!c?.active, defeated: !!c?.defeated, hidden: !!c?.hidden, mine: !!c?.mine, hp,
+      conditions: arr(c?.conditions).filter(Boolean).join(", ")
+    };
+  });
+  const active = rows.find(r => r.active) ?? null;
+  return {
+    id: "encounter",
+    title: "Encounter",
+    running: !!enc,
+    started: !!enc?.started,
+    round: enc?.round ?? 0,
+    rows,
+    activeId: active?.id ?? "",
+    /** Whether it is this player's own combatant's turn. */
+    yours: !!active?.mine
+  };
 }
 
 /** Find an item row's source item in a RawSheet. */

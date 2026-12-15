@@ -40,3 +40,26 @@ export function installGuard({ socket, getUsers, userId }) {
     return false;
   }
 }
+
+/**
+ * A GM login on the phone is a second screen, never the game's GM. Foundry hands its GM-only duties (the start and
+ * end of each turn and round, on which dnd5e hangs its recharges; combatants entering and leaving; region
+ * behaviours) to "the active GM", and it picks that by user, not by connection: with the same GM user on the desktop
+ * and the phone, both clients would run them. So on this client the user is never the active GM. The desktop (or
+ * another GM) carries the duties; if the phone is the only GM client connected, nobody does.
+ * Nothing is sent to the server and nothing changes for any other client.
+ * @returns {boolean} Whether this client stood down (false for a player, who has no such duties).
+ */
+export function standDownGM({ user, users }) {
+  if ( !user?.isGM ) return false;
+  try {
+    const other = u => !!u && (u !== user) && u.active && u.isGM;
+    Object.defineProperty(user, "isActiveGM", { configurable: true, get: () => false });
+    Object.defineProperty(users, "activeGM", { configurable: true,
+      get: () => (typeof users.getDesignatedUser === "function" ? users.getDesignatedUser(other) : [...users].find(other)) ?? null });
+    return true;
+  } catch (err) {
+    console.error("Sheet Companion | could not stand down as GM", err);
+    return false;
+  }
+}

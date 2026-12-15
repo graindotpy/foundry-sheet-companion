@@ -2,7 +2,20 @@
 import { mount } from "./ui/app.mjs";
 
 export async function startPreview(root, host, params) {
-  const sheet = await (await fetch("/fixture.json")).json();
+  let sheet = await (await fetch("/fixture.json")).json();
+  // ?encounter=player shows a running fight as a player sees it; ?encounter=gm as a GM login with no character.
+  const view = new URLSearchParams(location.search).get("encounter") ?? "";
+  const gm = view === "gm";
+  if ( gm ) sheet = { noCharacter: true, gm: true, userName: "Adam", rollMode: sheet.rollMode, versions: sheet.versions, characters: [] };
+  const fighter = (id, name, initiative, hp, more = {}) => ({ id, name, initiative: String(initiative), active: false, defeated: false, hidden: false, mine: false, hp, conditions: [], ...more });
+  const encounter = !view ? null : { id: "preview-fight", round: 3, started: true, turn: 1, combatants: [
+    fighter("c1", "Hobgoblin Captain", 19, gm ? { value: 31, max: 39, temp: 0 } : null, { conditions: ["Hunter's Mark"] }),
+    fighter("c2", "Akra Stonehammer", 17, { value: 31, max: 38, temp: 5 }, { active: true, mine: !gm, conditions: ["Bless", "Concentrating"] }),
+    fighter("c3", "Sildar Hallwinter", 14, { value: 9, max: 27, temp: 0 }),
+    ...(gm ? [fighter("c4", "Goblin Ambusher", 12, { value: 7, max: 7, temp: 0 }, { hidden: true })] : []),
+    fighter("c5", "Goblin 1", 11, gm ? { value: 0, max: 7, temp: 0 } : null, { defeated: true }),
+    fighter("c6", "Goblin 2", 8, gm ? { value: 4, max: 7, temp: 0 } : null, { conditions: ["Prone"] }),
+    fighter("c7", "Wolf", "", gm ? { value: 11, max: 11, temp: 0 } : null)] };
   const subs = new Set();
   const emit = e => subs.forEach(fn => fn(e));
   // A stand-in for dnd5e's roll window: the same plain data the real bridge reads from it (bridge/prompts.mjs).
@@ -40,6 +53,7 @@ export async function startPreview(root, host, params) {
   const bridge = {
     status: params.get("status") || "live",
     sheet,
+    encounter,
     rolls: [],
     subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
     async act(name, args) {

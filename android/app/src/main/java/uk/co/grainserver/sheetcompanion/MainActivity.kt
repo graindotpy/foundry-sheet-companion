@@ -19,6 +19,7 @@ import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
 import android.webkit.HttpAuthHandler
@@ -190,8 +191,14 @@ class MainActivity : Activity() {
         keyboard.hideSoftInputFromWindow(root.windowToken, 0)
     }
 
+    private fun stayAwake(on: Boolean) {
+        if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
     private fun blankGame() {
         gameUp = false
+        stayAwake(false)
         closeGate()
         game.stopLoading()
         game.loadUrl("about:blank")
@@ -522,6 +529,12 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun disconnect() {
             ui.post { releaseGame(inBackground = false) }
+        }
+
+        /** The Encounter page asks for the screen to stay on while it shows a running combat. */
+        @JavascriptInterface
+        fun keepAwake(on: Boolean) {
+            if (fromGame) ui.post { stayAwake(on && gameUp) }
         }
     }
 

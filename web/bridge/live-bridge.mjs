@@ -3,9 +3,11 @@
  * Everything Foundry-specific arrives through `env`, so this file is tested without Foundry.
  *
  * env: { getActor(), listCharacters(), chooseCharacter(id), userId, Hooks:{on(name, fn)}, config, getRollMode(), setRollMode(mode), versions, modules,
- *        toolLabel(key), enrich(html, item), concentrationDisabled(), actionStart(name), actionEnd(name) }
+ *        toolLabel(key), enrich(html, item), concentrationDisabled(), actionStart(name), actionEnd(name),
+ *        userName, isGM, getCombat(), encounterOptions() }
  */
 import { extractSheet, list } from "./extract.mjs";
+import { extractEncounter } from "./extract-encounter.mjs";
 import { createActions, READ_ONLY, SERIAL } from "./actions.mjs";
 import { summariseMessage } from "../model/rolls.mjs";
 
@@ -81,6 +83,10 @@ export class LiveBridge {
     this._pending = new Set();
     this._writes = Promise.resolve();
     this._timer = null;
+    /** The running encounter as plain data (bridge/extract-encounter.mjs), or null. */
+    this.encounter = null;
+    this._encounterJson = "null";
+    this._encounterTimer = null;
     /** Rolls this client has sent to the chat and not yet seen come back: [{ print, at }]. */
     this._sent = [];
   }
@@ -104,7 +110,8 @@ export class LiveBridge {
       if ( !actor || !doc ) return false;
       return (doc === actor) || (doc.parent === actor) || (doc.parent?.parent === actor) || (doc.id === actor.id);
     };
-    const onDoc = doc => { if ( mine(doc) ) this.refresh(); };
+    // While an encounter is on the page, anyone's hit points and conditions may be on it too.
+    const onDoc = doc => { if ( mine(doc) ) this.refresh(); if ( this.encounter ) this.refreshEncounter(); };
     for ( const name of ["updateActor", "createItem", "updateItem", "deleteItem",
       "createActiveEffect", "updateActiveEffect", "deleteActiveEffect"] ) Hooks.on(name, onDoc);
     Hooks.on("updateUser", user => { if ( user?.id === this.env.userId ) this.refresh(); });
@@ -112,7 +119,10 @@ export class LiveBridge {
     // "preCreate" only on the client a message is sent from, so that is where this client's own rolls are noted.
     Hooks.on("preCreateChatMessage", msg => { this._onSend(msg); });
     Hooks.on("createChatMessage", msg => this._onMessage(msg));
+    for ( const name of ["createCombat", "updateCombat", "deleteCombat", "createCombatant", "updateCombatant", "deleteCombatant",
+      "combatTurnChange", "updateToken", "updateActorDelta", "updateScene"] ) Hooks.on(name, () => this.refreshEncounter());
     this.readNow();
+    this.readEncounterNow();
     this.setStatus("live");
   }
 
@@ -167,13 +177,35 @@ export class LiveBridge {
     this._timer = setTimeout(() => { this._timer = null; this.readNow(); }, this.debounceMs);
   }
 
+  /** Re-read the encounter soon. A burst of changes (a round of initiative rolls) gives one update. */
+  refreshEncounter() {
+    if ( this._encounterTimer !== null ) return;
+    this._encounterTimer = setTimeout(() => { this._encounterTimer = null; this.readEncounterNow(); }, this.debounceMs);
+  }
+
+  /** Tells the sheet only when what it would show has changed. */
+  readEncounterNow() {
+    const env = this.env;
+    let encounter = null;
+    try { encounter = extractEncounter(env.getCombat?.() ?? null, env.encounterOptions?.() ?? {}); }
+    catch (err) { console.error("Sheet Companion | could not read the encounter", err); return; }
+    const json = JSON.stringify(encounter);
+    if ( json === this._encounterJson ) return;
+    this._encounterJson = json;
+    this.encounter = encounter;
+    this._emit({ type: "encounter", encounter });
+  }
+
   readNow() {
     const env = this.env;
     try {
-      this.sheet = extractSheet(env.getActor(), {
+      const actor = env.getActor();
+      this.sheet = extractSheet(actor, {
         config: env.config, rollMode: env.getRollMode?.(), versions: env.versions, modules: env.modules, toolLabel: env.toolLabel,
         characters: env.listCharacters?.()
       });
+      // A login with no character (a GM, or a player not yet given one) has no character pages to show.
+      if ( !actor ) Object.assign(this.sheet, { noCharacter: true, gm: !!env.isGM, userName: String(env.userName ?? "") });
     } catch (err) {
       console.error("Sheet Companion | could not read the character", err);
       return;

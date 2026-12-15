@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { LiveBridge, plainMessage, rollPrint } from "../web/bridge/live-bridge.mjs";
 import { SnapshotBridge } from "../web/bridge/snapshot-bridge.mjs";
-import { relabel, standIn, installGuard } from "../web/bridge/guard.mjs";
+import { relabel, standIn, installGuard, standDownGM } from "../web/bridge/guard.mjs";
 import { isSizeComplaint } from "../web/bridge/dialogs.mjs";
 import { fakeActor, fakeEnv } from "./fixtures/fake-actor.mjs";
 
@@ -443,4 +443,87 @@ test("a roll sent from this client is marked as its own; the same user's roll fr
   const stored = JSON.stringify({ class: "D20Roll", formula: "1d20 + 2", total: 14, terms: [
     { class: "D20Die", number: 1, faces: 20, results: [{ result: 12, active: true }] }, { class: "OperatorTerm", operator: "+" }, { class: "NumericTerm", number: 2 }] });
   assert.equal(rollPrint({ rolls: [stored] }), rollPrint(roll("x", 14, 12)));
+});
+
+test("the encounter reaches the sheet when it starts, follows a burst of changes with one update, and ends", async () => {
+  const w = world();
+  let combat = null;
+  w.env.getCombat = () => combat;
+  w.env.encounterOptions = () => ({ isGM: false, observer: 2, defeatedStatus: "dead" });
+  const bridge = new LiveBridge(w.env, { debounceMs: 10 });
+  const events = [];
+  bridge.subscribe(e => { if ( e.type === "encounter" ) events.push(e.encounter); });
+  bridge.start();
+  assert.equal(bridge.encounter, null);
+  assert.deepEqual(events, []); // nothing to tell: there was no encounter and there still is none
+  const goblin = { id: "g", name: "Goblin", initiative: null, isOwner: false, visible: true, permission: 0, actor: { system: { attributes: { hp: { value: 7, max: 7 } } }, temporaryEffects: [] } };
+  const hero = { id: "h", name: "Akra", initiative: null, isOwner: true, visible: true, permission: 3, actor: w.actor };
+  combat = { id: "cb", round: 0, turn: null, active: true, turns: [goblin, hero] };
+  w.fire("createCombat", combat);
+  w.fire("createCombatant", goblin);
+  w.fire("createCombatant", hero);
+  await sleep(30);
+  assert.equal(events.length, 1);
+  assert.deepEqual(events[0].combatants.map(c => [c.name, c.initiative, !!c.hp]), [["Goblin", "", false], ["Akra", "", true]]);
+  assert.equal(events[0].started, false);
+  // A hook that changes nothing the page shows tells the sheet nothing.
+  w.fire("updateCombatant", goblin);
+  await sleep(30);
+  assert.equal(events.length, 1);
+  // The fight starts; the goblin (not this user's) is hurt, which the player does not see, and falls prone, which they do.
+  Object.assign(combat, { round: 1, turn: 0 });
+  goblin.initiative = 17; hero.initiative = 12;
+  goblin.actor.system.attributes.hp.value = 2;
+  goblin.actor.temporaryEffects = [{ name: "Prone", statuses: new Set(["prone"]) }];
+  w.fire("updateCombat", combat);
+  w.fire("combatTurnChange", combat);
+  w.fire("updateActor", goblin.actor);
+  await sleep(30);
+  assert.equal(events.length, 2);
+  assert.deepEqual([events[1].round, events[1].turn, events[1].combatants[0].conditions.join(), events[1].combatants[0].hp], [1, 0, "Prone", null]);
+  assert.deepEqual(bridge.encounter, events[1]);
+  combat = null;
+  w.fire("deleteCombat", {});
+  await sleep(30);
+  assert.equal(events.at(-1), null);
+  assert.equal(bridge.encounter, null);
+});
+
+test("a login with no character says so on the sheet data; a GM is told apart from a player", () => {
+  const w = world();
+  w.env.getActor = () => null;
+  w.env.isGM = true;
+  w.env.userName = "Gamemaster";
+  const bridge = new LiveBridge(w.env, { debounceMs: 10 });
+  bridge.start();
+  assert.deepEqual([bridge.sheet.noCharacter, bridge.sheet.gm, bridge.sheet.userName], [true, true, "Gamemaster"]);
+  const withOne = started();
+  assert.equal(withOne.bridge.sheet.noCharacter, undefined);
+});
+
+test("a GM login on the phone stands down: it is never the active GM, and another GM still is", () => {
+  // Foundry's own shape: getters on the prototypes, the designated user chosen among those who qualify.
+  class User { constructor(id, isGM, active) { Object.assign(this, { id, isGM, active }); } get isActiveGM() { return this === users.activeGM; } }
+  class Users extends Array {
+    get activeGM() { return this.getDesignatedUser(u => u.active && u.isGM); }
+    getDesignatedUser(condition) { return this.filter(condition)[0] ?? null; }
+  }
+  const me = new User("me", true, true);
+  const player = new User("p", false, true);
+  const users = Users.from([me, player]);
+  assert.equal(me.isActiveGM, true);
+  assert.equal(standDownGM({ user: me, users }), true);
+  assert.equal(me.isActiveGM, false);
+  assert.equal(users.activeGM, null);
+  const other = new User("gm2", true, true);
+  users.push(other);
+  assert.equal(users.activeGM, other);
+  assert.equal(other.isActiveGM, true);
+  other.active = false;
+  assert.equal(users.activeGM, null);
+  // A player has no such duties and is left exactly as Foundry made them.
+  const players = Users.from([player, new User("gm", true, true)]);
+  assert.equal(standDownGM({ user: player, users: players }), false);
+  assert.equal(players.activeGM.id, "gm");
+  assert.equal(Object.getOwnPropertyDescriptor(player, "isActiveGM"), undefined);
 });

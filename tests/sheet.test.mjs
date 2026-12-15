@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildPages } from "../web/model/sheet.mjs";
+import { buildPages, encounterPage } from "../web/model/sheet.mjs";
 import { signed, ordinal, escapeHtml, clampInt } from "../web/model/format.mjs";
 import { summariseMessage } from "../web/model/rolls.mjs";
 import { extractSheet } from "../web/bridge/extract.mjs";
@@ -22,7 +22,7 @@ test("format helpers", () => {
 
 test("pages come in the agreed order", () => {
   assert.deepEqual(buildPages(raw()).pages.map(p => p.id),
-    ["abilities", "skills", "actions", "spells", "inventory", "features", "more"]);
+    ["abilities", "skills", "actions", "spells", "inventory", "features", "encounter", "more"]);
 });
 
 test("header", () => {
@@ -71,7 +71,7 @@ test("a character with no spells and no slots has no spells page", () => {
   const r = raw();
   r.items = r.items.filter(i => i.type !== "spell");
   r.slots = [];
-  assert.deepEqual(buildPages(r).pages.map(p => p.id), ["abilities", "skills", "actions", "inventory", "features", "more"]);
+  assert.deepEqual(buildPages(r).pages.map(p => p.id), ["abilities", "skills", "actions", "inventory", "features", "encounter", "more"]);
 });
 
 test("inventory groups by type and features by origin", () => {
@@ -95,8 +95,65 @@ test("an empty sheet still builds", () => {
   for ( const input of [undefined, null, {}, extractSheet({})] ) {
     const model = buildPages(input);
     assert.equal(model.header.name, "No character");
-    assert.deepEqual(model.pages.map(p => p.id), ["abilities", "skills", "actions", "inventory", "features", "more"]);
+    assert.deepEqual(model.pages.map(p => p.id), ["abilities", "skills", "actions", "inventory", "features", "encounter", "more"]);
   }
+});
+
+test("the encounter page is empty until a fight is read", () => {
+  const p = page(buildPages(raw()), "encounter");
+  assert.equal(p.running, false);
+  assert.equal(p.started, false);
+  assert.deepEqual(p.rows, []);
+  assert.equal(p.yours, false);
+});
+
+test("the encounter page shows the order, whose turn it is and what may be seen", () => {
+  const enc = { id: "c1", round: 2, started: true, turn: 1, combatants: [
+    { id: "a", name: "Hobgoblin", initiative: "19", active: false, defeated: false, hidden: false, mine: false, hp: null, conditions: [] },
+    { id: "b", name: "Akra", initiative: "17", active: true, defeated: false, hidden: false, mine: true,
+      hp: { value: 15, max: 38, temp: 5 }, conditions: ["Blessed", "Prone"] },
+    { id: "c", name: "Goblin", initiative: "", active: false, defeated: true, hidden: true, mine: false,
+      hp: { value: 0, max: 7, temp: 0 }, conditions: [] }] };
+  const p = page(buildPages(raw(), enc), "encounter");
+  assert.equal(p.running, true);
+  assert.equal(p.started, true);
+  assert.equal(p.round, 2);
+  assert.equal(p.activeId, "b");
+  assert.equal(p.yours, true);
+  assert.deepEqual(p.rows.map(r => [r.name, r.initiative, r.active, r.defeated, r.hidden, r.mine]), [
+    ["Hobgoblin", "19", false, false, false, false],
+    ["Akra", "17", true, false, false, true],
+    ["Goblin", "–", false, true, true, false]]);
+  assert.equal(p.rows[0].hp, null);
+  assert.deepEqual(p.rows[1].hp, { value: 15, max: 38, temp: 5, pct: 39, state: "hurt" });
+  assert.equal(p.rows[1].conditions, "Blessed, Prone");
+  assert.equal(p.rows[2].hp.state, "down");
+});
+
+test("someone else's turn is not yours, and odd encounter data still builds", () => {
+  const p = encounterPage({ round: 1, started: true, combatants: [{ id: "x", name: "Wolf", active: true }, null, {}] });
+  assert.equal(p.yours, false);
+  assert.equal(p.rows.length, 3);
+  assert.equal(p.rows[1].name, "Unknown");
+  assert.equal(encounterPage({ combatants: "nope" }).rows.length, 0);
+  assert.equal(encounterPage(undefined).running, false);
+});
+
+test("a login with no character gets the encounter and More pages only", () => {
+  const gm = buildPages({ noCharacter: true, gm: true, userName: "Adam" });
+  assert.deepEqual(gm.pages.map(p => p.id), ["encounter", "more"]);
+  assert.equal(gm.header.name, "Adam");
+  assert.equal(gm.header.subtitle, "Game Master");
+  assert.equal(gm.header.bare, true);
+  // A GM owns every character in the game: none is offered, and there is nothing to rest or roll.
+  const all = buildPages({ noCharacter: true, gm: true, userName: "Adam", characters: [{ id: "a", name: "Akra" }, { id: "b", name: "Sildar" }] });
+  assert.deepEqual(page(all, "more").characters, []);
+  assert.equal(page(all, "more").bare, true);
+  assert.equal(page(buildPages(raw()), "more").bare, false);
+  const player = buildPages({ noCharacter: true, gm: false, userName: "Sam" });
+  assert.deepEqual(player.pages.map(p => p.id), ["encounter", "more"]);
+  assert.equal(player.header.subtitle, "No character is assigned to you");
+  assert.equal(buildPages(raw()).header.bare, false);
 });
 
 test("roll summaries", () => {

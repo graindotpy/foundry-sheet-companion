@@ -4,17 +4,19 @@ import { LiveBridge } from "./live-bridge.mjs";
 import { SnapshotBridge } from "./snapshot-bridge.mjs";
 import { createFoundryEnv } from "./foundry-env.mjs";
 import { installDialogs } from "./dialogs.mjs";
-import { installGuard } from "./guard.mjs";
+import { installGuard, standDownGM } from "./guard.mjs";
 
 const READY_TIMEOUT_MS = 180000;
 
-function foundryReady() {
+/** @param {Function} [early]  Called on every look until the game is ready (and once more when it is). */
+function foundryReady(early) {
   return new Promise((resolve, reject) => {
     const started = Date.now();
     const tick = () => {
+      try { early?.(); } catch { /* the game is not that far yet */ }
       if ( globalThis.game?.ready === true ) return resolve();
       if ( Date.now() - started > READY_TIMEOUT_MS ) return reject(new Error("The game did not finish loading."));
-      setTimeout(tick, 100);
+      setTimeout(tick, 50);
     };
     tick();
   });
@@ -34,7 +36,14 @@ export async function bootGame(host) {
   let ui = mount(root, waiting, host, { serverUrl: location.origin, reload: () => location.reload() });
   globalThis.__sheetCompanion = { back: () => ui.back() };
 
-  try { await foundryReady(); }
+  // A GM login stands down as the game's GM as soon as Foundry knows who is logged in, which is before the game is
+  // ready: what Foundry and dnd5e do for "the active GM" while they start up is the desktop's to do as well.
+  let stoodDown = false;
+  const standDown = () => {
+    const game = globalThis.game;
+    if ( !stoodDown && game?.user && game.users ) stoodDown = standDownGM({ user: game.user, users: game.users });
+  };
+  try { await foundryReady(standDown); }
   catch (err) {
     waiting.setStatus("offline");
     ui.toast(err.message, "error");
@@ -50,7 +59,8 @@ export async function bootGame(host) {
   env.actionStart = () => dialogs.start();
   env.actionEnd = () => dialogs.end();
   const guarded = installGuard({ socket: game.socket, getUsers: () => game.users.contents, userId: game.user.id });
-  console.warn(`Sheet Companion | ready: Foundry ${game.version}, ${game.system?.id} ${game.system?.version}, same-user guard ${guarded ? "on" : "off"}`);
+  standDown();
+  console.warn(`Sheet Companion | ready: Foundry ${game.version}, ${game.system?.id} ${game.system?.version}, same-user guard ${guarded ? "on" : "off"}${game.user.isGM ? `, GM duties ${stoodDown ? "left to the desktop" : "NOT stood down"}` : ""}`);
 
   let saveTimer = null;
   bridge.subscribe(event => {
@@ -70,8 +80,8 @@ export async function bootGame(host) {
       else game.socket.disconnect();
     }
   });
-  globalThis.__sheetCompanion = { bridge, back: () => dialogs.back() || ui.back(), guarded };
-  if ( !env.getActor() ) ui.toast("No character is assigned to you in this game. Ask your GM to assign one.", "warn");
+  globalThis.__sheetCompanion = { bridge, back: () => dialogs.back() || ui.back(), guarded, stoodDown };
+  if ( !env.getActor() && !env.isGM ) ui.toast("No character is assigned to you in this game. Ask your GM to assign one.", "warn");
 
   // A dropped connection can miss changes, so once it is back the game is reloaded to be sure of the sheet.
   game.socket.on("disconnect", () => bridge.setStatus("offline"));
