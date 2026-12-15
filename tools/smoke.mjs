@@ -260,10 +260,16 @@ try {
   check("GM login: sees every combatant, the hidden one marked, with everyone's hit points", (names(all) === "Hobgoblin Captain,Akra Stonehammer,Goblin Ambusher,Goblin")
     && all.every(r => /^\d+\/\d+/.test(r.hp)) && (all[2].tags === "Hidden") && (all[1].tags === ""), JSON.stringify(all));
   check("GM login: the screen is kept awake while the fight shows", await gm.evaluate(() => window.__sheetCompanionAwake === true));
+  check("GM login: no data update is waiting, and none is run", await gm.evaluate(() => (window.migratedHere === false) && (window.__sheetCompanion.dataUpdateWaiting === false)));
   await gm.locator(`${root} .tab`, { hasText: "More" }).tap();
   await gm.waitForTimeout(700);
   const more = (await gm.locator(`${root} .page[data-page="more"]`).innerText()).replace(/\s+/g, " ");
   check("GM login: More offers the connection only, no rests, roll privacy or characters", more.includes("Disconnect") && !/Short rest|Who sees my rolls|Character/.test(more), more.slice(0, 200));
+  await gm.goto(`${base}/game?gm=1&stale=1`);
+  await gm.waitForFunction(() => window.__sheetCompanionState === "live", null, { timeout: 10000 });
+  await gm.waitForTimeout(300);
+  check("GM login: a data update waiting after a dnd5e upgrade is left to the desktop, and the GM is told", await gm.evaluate(() => (window.migratedHere === false)
+    && (window.__sheetCompanion.dataUpdateWaiting === true)) && (await gm.locator(`${root} .toast`).innerText()).includes("on the desktop"));
   await gm.close();
   check("no page errors", errors.length === 0, errors.join(" | ").slice(0, 600));
 } finally {

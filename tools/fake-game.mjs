@@ -148,14 +148,23 @@ window.fight = {
   end() { const [combat] = combats.splice(0, 1); fire("deleteCombat", combat); }
 };
 window.game = {
-  version: "13.351", system: { id: "dnd5e", version: "5.3.3" }, user: me, combats: { contents: combats },
+  version: "13.351", system: { id: "dnd5e", version: "5.3.3", flags: { needsMigrationVersion: "5.3.0" } }, world: { flags: {} }, user: me, combats: { contents: combats },
   users: Object.assign(new FakeUsers(), { contents: [me, ...others] }),
   actors: { filter: fn => [actor].filter(fn) }, modules: { filter: () => [] },
-  settings: { get: (ns, key) => key === "rollMode" ? "publicroll" : false, set: async () => {} },
+  // /game?gm=1&stale=1: the world's data was last brought up to date by an older dnd5e.
+  settings: { get: (ns, key) => key === "rollMode" ? "publicroll" : key === "systemMigrationVersion" ? (new URLSearchParams(location.search).has("stale") ? "5.0.0" : "5.3.3") : false, set: async () => {} },
   socket: { listeners: n => [...(listeners[n] ?? [])], off: n => { listeners[n] = []; }, on: (n, fn) => (listeners[n] ??= []).push(fn), io: { on() {} } },
   i18n: { localize: s => s, format: s => s }
 };
-setTimeout(() => { window.activeGMAtReady = window.game.user.isActiveGM; window.game.ready = true; }, 400);
+// At "ready" dnd5e asks any GM client whether the world's data needs bringing up to date, and does it there and then.
+const newerThan = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true }) > 0;
+setTimeout(() => {
+  const g = window.game;
+  window.activeGMAtReady = g.user.isActiveGM;
+  const cv = g.settings.get("dnd5e", "systemMigrationVersion") || g.world.flags.dnd5e?.version;
+  window.migratedHere = !!g.user.isGM && (!cv || newerThan(g.system.flags.needsMigrationVersion, cv));
+  g.ready = true;
+}, 400);
 </script></body></html>`;
 
 

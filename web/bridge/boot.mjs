@@ -4,7 +4,7 @@ import { LiveBridge } from "./live-bridge.mjs";
 import { SnapshotBridge } from "./snapshot-bridge.mjs";
 import { createFoundryEnv } from "./foundry-env.mjs";
 import { installDialogs } from "./dialogs.mjs";
-import { installGuard, standDownGM } from "./guard.mjs";
+import { installGuard, standDownGM, leaveMigration } from "./guard.mjs";
 
 const READY_TIMEOUT_MS = 180000;
 
@@ -38,12 +38,21 @@ export async function bootGame(host) {
 
   // A GM login stands down as the game's GM as soon as Foundry knows who is logged in, which is before the game is
   // ready: what Foundry and dnd5e do for "the active GM" while they start up is the desktop's to do as well.
+  // The same goes for dnd5e's update of the world's data after a system upgrade: left to the desktop.
   let stoodDown = false;
-  const standDown = () => {
+  let stoodDownAt = "";
+  let dataUpdateWaiting = false;
+  const standDown = when => {
     const game = globalThis.game;
-    if ( !stoodDown && game?.user && game.users ) stoodDown = standDownGM({ user: game.user, users: game.users });
+    if ( stoodDown || !game?.user || !game.users ) return;
+    stoodDown = standDownGM({ user: game.user, users: game.users });
+    if ( !stoodDown ) return;
+    stoodDownAt = when;
+    dataUpdateWaiting = leaveMigration({ user: game.user, system: game.system, world: game.world, settings: game.settings });
   };
-  try { await foundryReady(standDown); }
+  // Foundry's "setup" hook is the first moment it knows who is logged in; the looks below are the fallback.
+  try { globalThis.Hooks?.once?.("setup", () => standDown("setup")); } catch { /* no hooks yet: the looks below do it */ }
+  try { await foundryReady(() => standDown(globalThis.game?.ready === true ? "ready" : "starting")); }
   catch (err) {
     waiting.setStatus("offline");
     ui.toast(err.message, "error");
@@ -58,9 +67,9 @@ export async function bootGame(host) {
   env.prompt = dialogs.prompt;
   env.actionStart = () => dialogs.start();
   env.actionEnd = () => dialogs.end();
-  const guarded = installGuard({ socket: game.socket, getUsers: () => game.users.contents, userId: game.user.id });
-  standDown();
-  console.warn(`Sheet Companion | ready: Foundry ${game.version}, ${game.system?.id} ${game.system?.version}, same-user guard ${guarded ? "on" : "off"}${game.user.isGM ? `, GM duties ${stoodDown ? "left to the desktop" : "NOT stood down"}` : ""}`);
+  standDown("ready");
+  const guarded = installGuard({ socket: game.socket, getUsers: () => game.users.contents, userId: game.user.id, every: stoodDown });
+  console.warn(`Sheet Companion | ready: Foundry ${game.version}, ${game.system?.id} ${game.system?.version}, same-user guard ${guarded ? "on" : "off"}${game.user.isGM ? `, GM duties ${stoodDown ? `left to the desktop (from ${stoodDownAt})` : "NOT stood down"}` : ""}`);
 
   let saveTimer = null;
   bridge.subscribe(event => {
@@ -80,8 +89,9 @@ export async function bootGame(host) {
       else game.socket.disconnect();
     }
   });
-  globalThis.__sheetCompanion = { bridge, back: () => dialogs.back() || ui.back(), guarded, stoodDown };
+  globalThis.__sheetCompanion = { bridge, back: () => dialogs.back() || ui.back(), guarded, stoodDown, stoodDownAt, dataUpdateWaiting };
   if ( !env.getActor() && !env.isGM ) ui.toast("No character is assigned to you in this game. Ask your GM to assign one.", "warn");
+  if ( dataUpdateWaiting ) ui.toast("This game's data is waiting for an update after a dnd5e upgrade. Open the game on the desktop to run it: the phone leaves it alone.", "warn");
 
   // A dropped connection can miss changes, so once it is back the game is reloaded to be sure of the sheet.
   game.socket.on("disconnect", () => bridge.setStatus("offline"));

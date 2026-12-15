@@ -58,6 +58,10 @@ which dnd5e recharges abilities, for one), and it would hand them to both of you
 own copy of Foundry that it is not the active GM, so those jobs run once, on your desktop. Keep the desktop
 logged in while you run the game: with only the phone connected, nobody does them.
 
+The same goes for the update dnd5e makes to a world's data after a system upgrade, which it would otherwise
+start on whichever GM screen opens the game first. The phone never starts it. If one is waiting, the app says
+so: open the game on the desktop once and let it finish.
+
 ## Updating
 
 The app checks this repository's latest release when it starts. When there is a newer one, More shows
@@ -81,7 +85,8 @@ The app is a thin shell around two web views.
 - The **local view** shows the address form, the last-known sheet and connection errors before the game is up.
 
 Two clients as one user would make dnd5e's "my own change" automation run twice (a second concentration
-prompt, for example). The phone relabels its copy of those messages so the automation runs once.
+prompt, for example). The phone relabels its copy of those messages so the automation runs once. For a player
+that covers changes to characters; for a GM login it covers every change made at the desktop.
 
 The Encounter page reads the running combat by the same rules as Foundry's combat tracker (what is listed,
 whose hit points show). It changes nothing in the game.

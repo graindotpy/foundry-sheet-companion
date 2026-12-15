@@ -99,6 +99,7 @@ try {
       const mine = game.messages.filter(m => m.author?.id === user.id).map(m => m.id);
       if ( mine.length ) await ChatMessage.deleteDocuments(mine);
     }
+    if ( window.__scDataVersion !== undefined ) { await game.settings.set("dnd5e", "systemMigrationVersion", window.__scDataVersion); delete window.__scDataVersion; }
     for ( const c of game.combats.filter(c => c.flags?.world?.scTest) ) await c.delete();
     for ( const sc of game.scenes.filter(sc => sc.name.startsWith("SC ")) ) await sc.delete();
     for ( const a of game.actors.filter(a => a.name.startsWith("SC ")) ) await a.delete();
@@ -749,7 +750,7 @@ try {
   await step("encounter: a player sees the turn order Foundry would show them", async () => {
     // The GM sets up a fight the usual way: tokens on a scene (two goblins from one actor, one of them hidden, an ally
     // the players may watch, the hero), an encounter with all of them, initiative set, combat begun.
-    fight = await gm.evaluate(async ({ actorId }) => {
+    fight = await gm.evaluate(async ({ actorId, HERO }) => {
       const npc = (name, hp, ownership = { default: 0 }) => Actor.create({ name, type: "npc", ownership, system: { attributes: { hp: { value: hp, max: hp } } } });
       const goblin = await npc("SC Goblin", 7);
       const ally = await npc("SC Ally", 27, { default: 2 });
@@ -757,7 +758,7 @@ try {
       const place = async (actor, more) => (await actor.getTokenDocument({ x: 100, y: 100, ...more })).toObject();
       const tokens = await scene.createEmbeddedDocuments("Token", [
         await place(goblin, { name: "SC Goblin A", actorLink: false, x: 100 }),
-        await place(game.actors.get(actorId), { actorLink: true, x: 200 }),
+        await place(game.actors.get(actorId), { name: HERO, actorLink: true, x: 200 }),
         await place(ally, { actorLink: true, x: 300 }),
         await place(goblin, { name: "SC Lurker", actorLink: false, hidden: true, x: 400 }),
         await place(goblin, { name: "SC Goblin B", actorLink: false, x: 500 })]);
@@ -768,7 +769,7 @@ try {
       await combat.startCombat();
       return { id: combat.id, sceneId: scene.id, tokens: tokens.map(t => t.id), scene: combat.scene?.name ?? null, order: combat.turns.map(c => c.name).join(", "),
         queries: Object.keys(CONFIG.queries ?? {}).join(", ") };
-    }, { actorId: fixture.actorId });
+    }, { actorId: fixture.actorId, HERO });
     info("encounter: the fight as the GM set it up", JSON.stringify(fight));
     await sleep(1500);
     const view = await encNow(phone);
@@ -814,6 +815,16 @@ try {
   let gmPhone = null;
   const gmPhoneErrors = [];
   await step("GM phone: the same GM user as the desktop logs in on a phone", async () => {
+    // The world as it stands after a dnd5e upgrade that wants its data brought up to date: the first GM client to
+    // open it would rewrite every actor, item and scene. The phone must leave that to the desktop.
+    const data = await gm.evaluate(async () => {
+      const was = game.settings.get("dnd5e", "systemMigrationVersion");
+      const needs = game.system.flags.needsMigrationVersion;
+      const stale = foundry.utils.isNewerVersion(needs, "5.0.0");
+      if ( stale ) { window.__scDataVersion = was; await game.settings.set("dnd5e", "systemMigrationVersion", "5.0.0"); }
+      return { was, needs, stale };
+    });
+    info("GM phone: the world's data version before the test", JSON.stringify(data));
     gmPhoneCtx = await newPhone();
     gmPhone = await gmPhoneCtx.newPage();
     gmPhone.setDefaultTimeout(12000);
@@ -825,9 +836,21 @@ try {
     await gmPhone.selectOption('select[name="userid"]', { label: GM });
     await gmPhone.locator('button[name="join"]').tap();
     await gmPhone.waitForFunction(() => window.__sheetCompanion?.bridge?.status === "live", null, { timeout: 150000 });
-    await sleep(1500);
+    const told = (await gmPhone.locator(`${ROOT} .toast`).innerText().catch(() => "")).replace(/\s+/g, " ");
+    await sleep(5000); // a data update of this small world would be over by now, and would have stamped the new version
     const who = await gmPhone.evaluate(() => ({ name: game.user.name, gm: game.user.isGM, character: game.user.character?.name ?? null,
-      stoodDown: window.__sheetCompanion.stoodDown, isActiveGM: game.user.isActiveGM, activeGM: game.users.activeGM?.name ?? null }));
+      stoodDown: window.__sheetCompanion.stoodDown, stoodDownAt: window.__sheetCompanion.stoodDownAt, isActiveGM: game.user.isActiveGM,
+      activeGM: game.users.activeGM?.name ?? null, dataUpdateWaiting: window.__sheetCompanion.dataUpdateWaiting,
+      updating: [...document.querySelectorAll("#notifications .notification")].map(n => n.textContent.trim().slice(0, 60)).filter(t => /migrat|updat/i.test(t)).join(" | ") }));
+    const after = await gm.evaluate(async () => {
+      const now = game.settings.get("dnd5e", "systemMigrationVersion");
+      if ( window.__scDataVersion !== undefined ) { await game.settings.set("dnd5e", "systemMigrationVersion", window.__scDataVersion); delete window.__scDataVersion; }
+      return { now, restored: game.settings.get("dnd5e", "systemMigrationVersion") };
+    });
+    if ( data.stale ) check("GM phone: a data update waiting after a dnd5e upgrade is left to the desktop, and the GM is told", (after.now === "5.0.0") && (after.restored === data.was)
+      && (who.dataUpdateWaiting === true) && /on the desktop/.test(told) && !who.updating, JSON.stringify({ after, told, who }));
+    else info("GM phone: this dnd5e asks for no data update from 5.0.0, so the hold was not exercised", JSON.stringify(data));
+    check("GM phone: it stood down before the game was ready", ["setup", "starting"].includes(who.stoodDownAt), who.stoodDownAt);
     const view = await encNow(gmPhone);
     const head = (await gmPhone.locator(`${ROOT} .head`).innerText()).replace(/\s+/g, " ").trim();
     const tabs = (await gmPhone.locator(`${ROOT} .tab`).allTextContents()).join(", ");

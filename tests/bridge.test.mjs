@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { LiveBridge, plainMessage, rollPrint } from "../web/bridge/live-bridge.mjs";
 import { SnapshotBridge } from "../web/bridge/snapshot-bridge.mjs";
-import { relabel, standIn, installGuard, standDownGM } from "../web/bridge/guard.mjs";
+import { relabel, standIn, installGuard, standDownGM, leaveMigration } from "../web/bridge/guard.mjs";
 import { isSizeComplaint } from "../web/bridge/dialogs.mjs";
 import { fakeActor, fakeEnv } from "./fixtures/fake-actor.mjs";
 
@@ -259,6 +259,61 @@ test("same-user guard: a desktop change is seen here as someone else's, everythi
   handlers.modifyDocument[0]({ type: "Item", userId: "p2" });
   assert.deepEqual(seen, ["gm2", "p2"]);
   assert.equal(installGuard({ socket: { listeners: () => [] }, getUsers: () => users, userId: "me" }), false);
+});
+
+test("same-user guard: a token's own actor counts as a character, and a GM login treats every desktop change as someone else's", () => {
+  const delta = { type: "ActorDelta", action: "update", userId: "me" };
+  assert.equal(relabel(delta, "me", "gm2").userId, "gm2");
+  for ( const type of ["Combatant", "Combat", "Token", "Scene", "ChatMessage"] ) {
+    const change = { type, userId: "me" };
+    assert.equal(relabel(change, "me", "p2"), change);
+    assert.equal(relabel(change, "me", "p2", true).userId, "p2");
+    assert.equal(relabel({ type, userId: "p3" }, "me", "p2", true).userId, "p3");
+  }
+  const seen = [];
+  const handlers = { modifyDocument: [r => seen.push(r.userId)] };
+  const socket = { listeners: n => [...(handlers[n] ?? [])], off: n => { handlers[n] = []; }, on: (n, fn) => handlers[n].push(fn) };
+  installGuard({ socket, getUsers: () => [{ id: "me", isGM: true }, { id: "p2" }], userId: "me", every: true });
+  handlers.modifyDocument[0]({ type: "Combatant", userId: "me" });
+  assert.deepEqual(seen, ["p2"]);
+});
+
+test("a GM login leaves dnd5e's update of the world's data to the desktop", () => {
+  // dnd5e's own question, as its ready hook asks it (5.3.3): true means "this client migrates the world now".
+  const dnd5eWouldMigrate = ({ system, world, settings }) => {
+    const cv = settings.get("dnd5e", "systemMigrationVersion") || world.flags.dnd5e?.version;
+    if ( !cv ) return true;
+    return newerThan(system.flags.needsMigrationVersion, cv);
+  };
+  const newerThan = (a, b) => a.localeCompare(b, undefined, { numeric: true }) > 0;
+  const game = (done, more = {}) => ({ user: { isGM: true }, system: { id: "dnd5e", version: "5.3.3", flags: { needsMigrationVersion: "5.3.0" } },
+    world: { flags: {} }, settings: { get: () => done }, ...more });
+
+  const stale = game("5.0.0");
+  assert.equal(dnd5eWouldMigrate(stale), true);
+  assert.equal(leaveMigration(stale), true);
+  assert.equal(dnd5eWouldMigrate(stale), false);
+
+  const current = game("5.3.3");
+  assert.equal(leaveMigration(current), false);
+  assert.equal(dnd5eWouldMigrate(current), false);
+
+  const never = game("");
+  assert.equal(leaveMigration(never), true);
+  assert.equal(dnd5eWouldMigrate(never), false);
+  const legacy = game("", { world: { flags: { dnd5e: { version: "5.3.1" } } } });
+  assert.equal(leaveMigration(legacy), false);
+  assert.equal(dnd5eWouldMigrate(legacy), false);
+
+  // A player is never asked, another system is left alone, and a setting that does not exist is no reason to fail.
+  const player = game("5.0.0", { user: { isGM: false } });
+  assert.equal(leaveMigration(player), false);
+  assert.equal(player.system.flags.needsMigrationVersion, "5.3.0");
+  const other = game("1.0.0", { system: { id: "pf2e", version: "7", flags: { needsMigrationVersion: "9" } } });
+  assert.equal(leaveMigration(other), false);
+  assert.equal(other.system.flags.needsMigrationVersion, "9");
+  assert.equal(leaveMigration(game("", { settings: { get: () => { throw new Error("not registered"); } } })), true);
+  assert.equal(leaveMigration({}), false);
 });
 
 test("two changes sent close together are applied one after the other, not over each other", async () => {
