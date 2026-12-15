@@ -756,12 +756,15 @@ try {
       const ally = await npc("SC Ally", 27, { default: 2 });
       const scene = await Scene.create({ name: "SC Scene", width: 1000, height: 1000 });
       const place = async (actor, more) => (await actor.getTokenDocument({ x: 100, y: 100, ...more })).toObject();
-      const tokens = await scene.createEmbeddedDocuments("Token", [
+      const made = await scene.createEmbeddedDocuments("Token", [
         await place(goblin, { name: "SC Goblin A", actorLink: false, x: 100 }),
         await place(game.actors.get(actorId), { name: HERO, actorLink: true, x: 200 }),
         await place(ally, { actorLink: true, x: 300 }),
         await place(goblin, { name: "SC Lurker", actorLink: false, hidden: true, x: 400 }),
         await place(goblin, { name: "SC Goblin B", actorLink: false, x: 500 })]);
+      // Foundry hands the new tokens back in an order of its own, so they are picked out by name.
+      const tokens = ["SC Goblin A", HERO, "SC Ally", "SC Lurker", "SC Goblin B"].map(name => made.find(t => t.name === name));
+      if ( tokens.some(t => !t) ) throw new Error(`tokens made: ${made.map(t => t.name).join(", ")}`);
       const combat = await Combat.create({ flags: { world: { scTest: true } } });
       await combat.activate();
       const inits = [19, 15, 12, 10, 5];
