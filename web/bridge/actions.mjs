@@ -51,6 +51,14 @@ export function createActions(env) {
     rollAttack: ({ itemId, activityId, fast }) => activity(itemId, activityId).rollAttack({}, dialog(fast)),
     rollDamage: ({ itemId, activityId, fast }) => activity(itemId, activityId).rollDamage({}, dialog(fast)),
 
+    // The sheet's own roll box answering dnd5e's roll window, which is open out of sight (bridge/prompts.mjs).
+    promptSet: args => env.prompt?.set(args) ?? false,
+    promptPress: args => {
+      if ( !env.prompt ) throw new Error("That roll is no longer waiting.");
+      return env.prompt.press(args);
+    },
+    promptCancel: args => env.prompt?.cancel(args) ?? false,
+
     describeItem: async ({ itemId }) => {
       const it = item(itemId);
       const html = await env.enrich(it.system?.description?.value ?? "", it);
@@ -125,8 +133,11 @@ export function createActions(env) {
   };
 }
 
-/** Actions that only read, so they may run while something else is in progress. */
-export const READ_ONLY = new Set(["describeItem"]);
+/**
+ * Actions that are not a thing done to the character in their own right, so they may run while something else is in
+ * progress: reading a description, and answering the roll box of a roll that is already under way.
+ */
+export const READ_ONLY = new Set(["describeItem", "promptSet", "promptPress", "promptCancel"]);
 
 /**
  * Actions that read a number from the character and write a new one. Two of these sent close together must run one

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { LiveBridge, plainMessage } from "../web/bridge/live-bridge.mjs";
+import { LiveBridge, plainMessage, rollPrint } from "../web/bridge/live-bridge.mjs";
 import { SnapshotBridge } from "../web/bridge/snapshot-bridge.mjs";
 import { relabel, standIn, installGuard } from "../web/bridge/guard.mjs";
 import { isSizeComplaint } from "../web/bridge/dialogs.mjs";
@@ -382,4 +382,65 @@ test("a roll only the GM may see reaches the sheet with no numbers", () => {
   // Without Foundry's own answer (an older core), the blind flag decides. A whisper the user may read is shown.
   assert.equal(plainMessage({ ...blind, isContentVisible: undefined }).hidden, true);
   assert.equal(plainMessage({ ...blind, blind: false, isContentVisible: true }).rolls[0].total, 17);
+});
+
+test("the roll box: dnd5e's roll window reaches the sheet as data, and its answers go back without counting as new actions", async () => {
+  const { bridge, env, events, named } = started();
+  const sent = [];
+  // Before the page's window watcher is in place there is nothing to answer.
+  assert.deepEqual(await bridge.act("promptSet", { id: "w1", values: {} }), { ok: true, data: false });
+  assert.equal((await bridge.act("promptPress", { id: "w1", action: "normal" })).ok, false);
+  env.prompt = {
+    set: args => { sent.push(["set", args]); return true; },
+    press: args => { sent.push(["press", args]); if ( args.action === "gone" ) throw new Error("That roll is no longer waiting."); return true; },
+    cancel: args => { sent.push(["cancel", args]); return true; }
+  };
+  const prompt = { id: "w1", title: "Skill check", rolls: [], fields: [], buttons: [{ action: "normal", label: "Normal", primary: true }] };
+  bridge.setPrompt(prompt);
+  assert.deepEqual(bridge.prompt, prompt);
+  assert.deepEqual(events.at(-1), { type: "prompt", prompt });
+  assert.deepEqual(await bridge.act("promptSet", { id: "w1", values: { "roll.0.situational": "2" } }), { ok: true, data: true });
+  assert.deepEqual(await bridge.act("promptPress", { id: "w1", action: "advantage", values: { "roll.0.situational": "2" } }), { ok: true, data: true });
+  assert.deepEqual(await bridge.act("promptCancel", { id: "w1" }), { ok: true, data: true });
+  const refused = await bridge.act("promptPress", { id: "w1", action: "gone" });
+  assert.deepEqual(refused, { ok: false, error: "That roll is no longer waiting." });
+  assert.deepEqual(events.at(-1), { type: "toast", message: "That roll is no longer waiting.", level: "error" });
+  assert.deepEqual(sent.map(s => s[0]), ["set", "press", "cancel", "press"]);
+  assert.deepEqual(sent[1][1], { id: "w1", action: "advantage", values: { "roll.0.situational": "2" } });
+  // The roll they answer is already running (and bracketed): answering it starts nothing new.
+  assert.deepEqual(named("actionStart"), []);
+  bridge.setPrompt(null);
+  assert.equal(bridge.prompt, null);
+  assert.deepEqual(events.at(-1), { type: "prompt", prompt: null });
+});
+
+test("a roll sent from this client is marked as its own; the same user's roll from the desktop is not", () => {
+  const { bridge, events, fire } = started();
+  const roll = (id, total, die) => ({ id, author: { id: "me" }, flavor: "Athletics", flags: { dnd5e: { roll: { type: "skill" } } },
+    rolls: [{ total, formula: "1d20 + 2", dice: [{ faces: 20, results: [{ result: die, active: true }] }] }] });
+  const own = () => events.filter(e => e.type === "roll").map(e => [e.roll.id, e.own]);
+  // Foundry runs preCreate on the sending client only (the message has no id yet), then create everywhere.
+  fire("preCreateChatMessage", roll(null, 14, 12));
+  fire("createChatMessage", roll("a", 14, 12));
+  // From the desktop: create only.
+  fire("createChatMessage", roll("b", 9, 7));
+  // The very same numbers rolled at the desktop afterwards are still not this client's: each sent roll counts once.
+  fire("createChatMessage", roll("c", 14, 12));
+  // A card with no roll sent from here (an item's use card) is nothing to match, and matches nothing.
+  fire("preCreateChatMessage", { author: { id: "me" }, rolls: [] });
+  fire("createChatMessage", roll("d", 5, 3));
+  assert.deepEqual(own(), [["a", true], ["b", false], ["c", false], ["d", false]]);
+  // Two sent close together come back in either order.
+  fire("preCreateChatMessage", roll(null, 20, 18));
+  fire("preCreateChatMessage", roll(null, 3, 1));
+  fire("createChatMessage", roll("f", 3, 1));
+  fire("createChatMessage", roll("e", 20, 18));
+  assert.deepEqual(own().slice(4), [["f", true], ["e", true]]);
+  assert.equal(rollPrint({ rolls: [] }), "");
+  assert.equal(rollPrint(roll("x", 14, 12)), rollPrint(roll(null, 14, 12)));
+  assert.notEqual(rollPrint(roll("x", 14, 12)), rollPrint(roll("x", 14, 11)));
+  // The roll as Foundry stores it (text, dice inside "terms") gives the same print as the roll object.
+  const stored = JSON.stringify({ class: "D20Roll", formula: "1d20 + 2", total: 14, terms: [
+    { class: "D20Die", number: 1, faces: 20, results: [{ result: 12, active: true }] }, { class: "OperatorTerm", operator: "+" }, { class: "NumericTerm", number: 2 }] });
+  assert.equal(rollPrint({ rolls: [stored] }), rollPrint(roll("x", 14, 12)));
 });

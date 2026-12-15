@@ -273,13 +273,101 @@ try {
     await sleep(700);
     await locator.dispatchEvent("pointerup", at);
   };
-  /** Answer dnd5e's lifted windows the way a player would: Normal for a roll, else the window's own submit. */
+  /** What the sheet's roll box and dnd5e's own (hidden) roll window show right now, side by side. */
+  const boxNow = prefer => phone.evaluate(prefer => {
+    const root = document.querySelector("#sheet-companion-root").shadowRoot;
+    const text = el => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
+    const hit = b => { if ( !b ) return "missing"; const r = b.getBoundingClientRect(); const top = root.elementFromPoint(r.left + (r.width / 2), r.top + (r.height / 2));
+      return (top && (top === b || b.contains(top))) ? `ok ${Math.round(r.width)}x${Math.round(r.height)}` : `covered by ${top?.tagName}.${top?.className}`; };
+    // In full view: the middle, and a point just inside the top and the bottom edge, all land on the element itself.
+    const whole = el => { if ( !el ) return "missing"; const r = el.getBoundingClientRect(); const x = r.left + (r.width / 2);
+      const off = [r.top + 3, r.top + (r.height / 2), r.bottom - 3].map(y => root.elementFromPoint(x, y)).find(top => !top || !(top === el || el.contains(top)));
+      return off === undefined ? `ok ${Math.round(r.top)}-${Math.round(r.bottom)}` : `covered by ${off?.tagName}.${off?.className} at ${Math.round(r.top)}-${Math.round(r.bottom)}`; };
+    const wins = [...document.querySelectorAll(".roll-configuration")];
+    const real = wins.at(-1);
+    const panel = root.querySelector(".panel").getBoundingClientRect();
+    const field = root.querySelector('.prompt input[data-prompt-field$="situational"]');
+    return {
+      title: text(root.querySelector(".prompt h2")),
+      formulas: [...root.querySelectorAll(".prompt .formula-text")].map(text),
+      answers: [...root.querySelectorAll(".prompt .answer")].map(b => b.dataset.promptPress),
+      fields: [...new Set([...root.querySelectorAll(".prompt [data-prompt-field]")].map(e => e.dataset.promptField))],
+      focus: root.activeElement?.dataset?.promptField ?? "", typed: field?.value ?? null,
+      answer: hit(root.querySelector(`.prompt .answer[data-prompt-press="${prefer}"]`)), cancel: hit(root.querySelector(".panel-close")),
+      field: whole(field), formulaSeen: whole(root.querySelector(".prompt .formula-text")),
+      panel: { x: Math.round(panel.x), y: Math.round(panel.y), width: Math.round(panel.width), bottom: Math.round(panel.bottom) },
+      windows: wins.map(w => ({ mirrored: w.classList.contains("sheet-companion-mirrored"), lifted: w.classList.contains("sheet-companion-lifted"),
+        right: Math.round(w.getBoundingClientRect().right), visibility: getComputedStyle(w).visibility })),
+      dimmed: document.documentElement.classList.contains("sheet-companion-dialog"),
+      real: real ? { title: text(real.querySelector(".window-title")), formulas: [...real.querySelectorAll(".formulas .formula")].map(text),
+        answers: [...real.querySelectorAll('button[type="submit"][data-action]')].map(b => b.dataset.action),
+        fields: [...new Set([...real.querySelectorAll("select[name], input[name]")].filter(c => !c.disabled && (c.type !== "hidden")).map(c => c.name))],
+        typed: real.querySelector('input[name$="situational"]')?.value ?? null } : null
+    };
+  }, prefer);
+  /** The first time a kind of roll is asked: the sheet's own box must show what dnd5e's window offers, and nothing of dnd5e's shows. */
+  const checkBox = async (shotName, prefer) => {
+    await shot(shotName);
+    const seen = await boxNow(prefer);
+    writeFileSync(join(SHOTS, `${shotName}.html`), await phone.evaluate(() => [...document.querySelectorAll(".roll-configuration")].at(-1)?.outerHTML ?? ""));
+    const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+    check(`${shotName}: the roll is asked in the sheet's own box, with dnd5e's formula, choices and answers`,
+      !!seen.real && (seen.formulas.length >= 1) && seen.formulas.every(Boolean) && same(seen.formulas, seen.real.formulas) && same(seen.answers, seen.real.answers)
+      && same([...seen.fields].sort(), [...seen.real.fields].sort()) && seen.fields.some(f => /situational$/.test(f)) && (seen.title === seen.real.title), JSON.stringify(seen));
+    check(`${shotName}: dnd5e's own roll window stays out of sight`,
+      (seen.windows.length >= 1) && seen.windows.every(w => w.mirrored && !w.lifted && (w.right <= 0) && (w.visibility === "hidden")) && !seen.dimmed, JSON.stringify(seen.windows));
+    check(`${shotName}: the box sits on the screen and its buttons can be tapped`,
+      (seen.panel.x >= -1) && (seen.panel.width <= 392) && (seen.panel.y >= 0) && (seen.panel.bottom <= 846) && seen.answer.startsWith("ok") && seen.cancel.startsWith("ok"),
+      JSON.stringify({ panel: seen.panel, answer: seen.answer, cancel: seen.cancel }));
+  };
+  /** The result card at the top of the screen, or null when it is put away. */
+  const cardNow = () => phone.evaluate(() => {
+    const root = document.querySelector("#sheet-companion-root").shadowRoot;
+    const card = root.querySelector(".outcome.show");
+    if ( !card ) return null;
+    const text = el => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
+    const r = card.getBoundingClientRect();
+    const panel = root.querySelector(".app.panel-open .panel")?.getBoundingClientRect();
+    const mid = root.elementFromPoint(r.left + (r.width / 2), r.top + (r.height / 2));
+    return { text: card.textContent, total: text(card.querySelector(".outcome-total")), label: text(card.querySelector(".outcome-label")),
+      older: [...card.querySelectorAll(".outcome-older-total")].map(text), top: Math.round(r.top), bottom: Math.round(r.bottom),
+      left: Math.round(r.left), right: Math.round(r.right), panelTop: panel ? Math.round(panel.top) : null, onTop: !!mid && card.contains(mid) };
+  });
+  /** How long the last answer in the roll box took to show its result card. */
+  let lastWait = null;
+  /**
+   * Answer what dnd5e asks the way a player would. A roll is asked in the sheet's own roll box (dnd5e's roll window is
+   * open out of sight): `prefer` names the answer. Any other window of dnd5e's (casting, a rest) is lifted over the
+   * sheet as it is, and gets its own submit button.
+   */
   const answer = async (shotName, prefer = "normal") => {
     let answered = 0;
     for ( let i = 0; i < 4; i++ ) {
+      const box = phone.locator(`${ROOT} .prompt`);
       const dlg = phone.locator(".sheet-companion-lifted").last();
-      try { await dlg.waitFor({ state: "visible", timeout: i ? 2500 : 7000 }); } catch { break; }
+      try { await box.or(dlg).first().waitFor({ state: "visible", timeout: i ? 2500 : 7000 }); } catch { break; }
       await sleep(350);
+      if ( await box.count() ) {
+        if ( !answered && shotName ) await checkBox(shotName, prefer);
+        let button = phone.locator(`${ROOT} .prompt .answer[data-prompt-press="${prefer}"]`);
+        if ( !(await button.count()) ) button = phone.locator(`${ROOT} .prompt .answer.primary`);
+        if ( !(await button.count()) ) break;
+        const id = await box.getAttribute("data-prompt");
+        const was = await cardNow();
+        const at = Date.now();
+        await button.tap();
+        answered++;
+        // The box closes as dnd5e's window does, and the result goes up on the card.
+        await phone.waitForFunction(id => document.querySelector("#sheet-companion-root").shadowRoot.querySelector(".prompt")?.dataset.prompt !== id, id, { timeout: 6000 }).catch(() => {});
+        const closed = Date.now() - at;
+        await phone.waitForFunction(was => {
+          const card = document.querySelector("#sheet-companion-root").shadowRoot.querySelector(".outcome.show");
+          return !!card && (card.textContent !== was);
+        }, was?.text ?? "", { timeout: 6000 }).catch(() => {});
+        lastWait = { closed, card: Date.now() - at };
+        await sleep(500);
+        continue;
+      }
       if ( !answered && shotName ) {
         await shot(shotName);
         const box = await dlg.boundingBox();
@@ -333,26 +421,54 @@ try {
     await tab("Skills");
     const before = await messages();
     await phone.locator(`${ROOT} .page[data-page="skills"] .row.skill .chip`).first().tap();
-    const answered = await answer("dialog-skill");
+    const answered = await answer("roll-box-skill");
     const got = await fresh(before, 1);
     check("roll: skill with a tap (dnd5e's options, Normal)", (answered === 1) && (got.length === 1) && Number.isFinite(got[0].total), JSON.stringify(got));
+    info("roll: time from the answer to the box closing and to the result card", JSON.stringify(lastWait));
     const strip = await phone.locator(`${ROOT} .result`).innerText();
     check("roll: the result strip shows the total", got[0] && strip.includes(String(got[0].total)), strip.replace(/\s+/g, " "));
-    await shot("result-strip");
+    await shot("result-card-skill");
+    let card = await cardNow();
+    check("result card: the total is shown at the top of the screen, over everything", !!card && !!got[0] && (card.total === String(got[0].total)) && !!card.label
+      && (card.top >= 0) && (card.bottom <= 300) && (card.left >= 0) && (card.right <= 390) && card.onTop, JSON.stringify(card));
+    await sleep(5000);
+    card = await cardNow();
+    check("result card: it stays until it is put away", !!card && !!got[0] && (card.total === String(got[0].total)), JSON.stringify(card));
+    await phone.locator(`${ROOT} .outcome.show`).tap();
+    await sleep(400);
+    check("result card: a tap puts it away", (await cardNow()) === null);
+  });
+  await step("roll box: Cancel calls the roll off in the game", async () => {
+    const before = await messages();
+    await phone.locator(`${ROOT} .page[data-page="skills"] .row.skill .chip`).first().tap();
+    await phone.locator(`${ROOT} .prompt`).waitFor({ state: "visible", timeout: 7000 });
+    await sleep(400);
+    await phone.locator(`${ROOT} .panel-close`).tap();
+    await sleep(2500);
+    const left = await phone.evaluate(() => {
+      const root = document.querySelector("#sheet-companion-root").shadowRoot;
+      return { windows: document.querySelectorAll(".roll-configuration").length, box: !!root.querySelector(".prompt"), open: root.querySelector(".app").classList.contains("panel-open") };
+    });
+    const got = await fresh(before, 0);
+    check("roll box: Cancel calls the roll off in the game", (left.windows === 0) && !left.box && !left.open && (got.length === 0) && ((await cardNow()) === null),
+      JSON.stringify({ left, got }));
   });
   await step("roll: skill with a long press (no options)", async () => {
     const before = await messages();
     await longPress(phone.locator(`${ROOT} .page[data-page="skills"] .row.skill .chip`).nth(1));
     const got = await fresh(before, 1);
-    const open = await phone.locator(".sheet-companion-lifted").count();
+    const open = (await phone.locator(".sheet-companion-lifted").count()) + (await phone.locator(`${ROOT} .prompt`).count());
     check("roll: skill with a long press (no options)", (got.length === 1) && Number.isFinite(got[0].total) && (open === 0), JSON.stringify(got));
+    const card = await cardNow();
+    check("result card: a held roll goes up on it too", !!card && !!got[0] && (card.total === String(got[0].total)), JSON.stringify(card));
   });
-  await step("keyboard: Foundry's small-screen complaint stays off the sheet", async () => {
-    // The phone's keyboard opening (to type a bonus in a roll window) changes the window's size, and Foundry
-    // complains about small screens on every change. The sheet must not pass that on.
+  await step("roll box: a bonus and Advantage reach dnd5e's roll", async () => {
+    // Typing a bonus opens the phone's keyboard, which changes the window's size, and Foundry complains about small
+    // screens on every change. The sheet must not pass that on, and the typing must not be interrupted.
     const before = await messages();
     await phone.locator(`${ROOT} .page[data-page="skills"] .row.skill .chip`).first().tap();
-    await phone.locator(".sheet-companion-lifted").last().waitFor({ state: "visible", timeout: 7000 });
+    await phone.locator(`${ROOT} .prompt`).waitFor({ state: "visible", timeout: 7000 });
+    await sleep(400);
     // Foundry swaps its old complaint for the new one, so the calls are counted, not the boxes behind the sheet.
     await phone.evaluate(() => {
       const notes = ui.notifications;
@@ -360,19 +476,47 @@ try {
       window.__sizeComplaints = 0;
       notes.notify = (message, ...rest) => { if ( String(message).startsWith("ERROR.RESOLUTION.") ) window.__sizeComplaints++; return original(message, ...rest); };
     });
+    const plain = await boxNow("advantage");
+    const field = phone.locator(`${ROOT} .prompt input[data-prompt-field$="situational"]`).first();
     const toasts = [];
-    for ( const height of [480, 844] ) {
-      await phone.setViewportSize({ width: 390, height });
-      await sleep(700);
-      toasts.push(await phone.locator(`${ROOT} .toast.show`).innerText().catch(() => ""));
-    }
+    await field.tap();
+    await phone.setViewportSize({ width: 390, height: 480 });
+    await sleep(700);
+    toasts.push(await phone.locator(`${ROOT} .toast.show`).innerText().catch(() => ""));
+    await field.pressSequentially("2", { delay: 60 });
+    await phone.waitForFunction(was => {
+      const now = document.querySelector("#sheet-companion-root").shadowRoot.querySelector(".prompt .formula-text")?.textContent ?? "";
+      return !!now && (now !== was);
+    }, plain.formulas[0] ?? "", { timeout: 5000 }).catch(() => {});
+    await sleep(600);
+    const typed = await boxNow("advantage");
+    await shot("roll-box-bonus-keyboard");
+    // dnd5e decides where in the formula the bonus goes (5.3.3 puts it before the modifier), so only its presence is checked.
+    const terms = f => String(f ?? "").split(/\s*[+-]\s*/).length;
+    check("roll box: dnd5e's formula follows the bonus as it is typed", (typed.formulas[0] !== plain.formulas[0]) && (terms(typed.formulas[0]) === terms(plain.formulas[0]) + 1)
+      && /\+ 2( |$)/.test(typed.formulas[0] ?? "") && (typed.formulas[0] === typed.real?.formulas[0]) && (typed.real?.typed === "2"), JSON.stringify({ before: plain.formulas, after: typed.formulas, real: typed.real }));
+    check("roll box: typing is not interrupted when the formula changes", /situational$/.test(typed.focus) && (typed.typed === "2"), JSON.stringify({ focus: typed.focus, typed: typed.typed }));
+    check("roll box: with the keyboard open the box still fits and its answers can be tapped", (typed.panel.y >= 0) && (typed.panel.bottom <= 482) && typed.answer.startsWith("ok"),
+      JSON.stringify({ panel: typed.panel, answer: typed.answer }));
+    check("roll box: with the keyboard open the bonus being typed and the formula are in full view", typed.field.startsWith("ok") && typed.formulaSeen.startsWith("ok"),
+      JSON.stringify({ field: typed.field, formula: typed.formulaSeen, card: await cardNow() }));
+    check("roll box: the last roll's result is not left up over a new roll", (await cardNow()) === null, JSON.stringify(await cardNow()));
+    await phone.setViewportSize({ width: 390, height: 844 });
+    await sleep(700);
+    toasts.push(await phone.locator(`${ROOT} .toast.show`).innerText().catch(() => ""));
     const raised = await phone.evaluate(() => window.__sizeComplaints);
-    await shot("keyboard-resize");
+    await shot("roll-box-bonus");
     check("keyboard: Foundry did complain about the window's size (so the next check means something)", raised >= 1, `${raised} times`);
     check("keyboard: Foundry's small-screen complaint stays off the sheet", toasts.every(t => !t), JSON.stringify(toasts));
-    const answered = await answer(null);
+    const answered = await answer(null, "advantage");
     const got = await fresh(before, 1);
-    check("keyboard: the roll still goes through afterwards", (answered === 1) && (got.length === 1), JSON.stringify(got));
+    const rolled = await desk.evaluate(id => { const r = game.messages.get(id)?.rolls[0]; return r ? { formula: r.formula, total: r.total } : null; }, got[0]?.id);
+    check("roll box: the bonus and Advantage reach dnd5e's roll", (answered === 1) && (got.length === 1) && /^2d20(adv|kh)/.test(rolled?.formula ?? "")
+      && (String(rolled?.formula ?? "").replace(/^2d20\w*/, "1d20") === typed.formulas[0]),
+      JSON.stringify({ got, rolled }));
+    const card = await cardNow();
+    check("result card: it shows that roll", !!card && (card.total === String(rolled?.total)), JSON.stringify(card));
+    await shot("result-card-advantage");
   });
   await step("roll: ability check and saving throw", async () => {
     await tab("Abilities");
@@ -393,19 +537,34 @@ try {
     await sleep(500);
     await shot("panel-weapon");
     await phone.locator(`${ROOT} .panel .btn.primary`).first().tap();
-    const answered = await answer("dialog-attack");
+    const answered = await answer("roll-box-attack");
     let got = await fresh(before, 2);
     check("item: Attack posts the card and one attack roll", (answered >= 1) && (got.length === 2) && (got.filter(m => Number.isFinite(m.total)).length === 1), JSON.stringify(got));
+    const toHit = got.find(m => Number.isFinite(m.total))?.total;
+    await shot("result-card-attack");
+    let card = await cardNow();
+    // The weapon's own box is back under the card, and stops short of it, so both can be read and Damage can be tapped.
+    check("result card: the to-hit result is held above the weapon's box", !!card && (card.total === String(toHit)) && (card.older.length === 0)
+      && (card.panelTop !== null) && (card.panelTop >= card.bottom) && card.onTop, JSON.stringify({ toHit, card }));
     before = await messages();
     const dmg = phone.locator(`${ROOT} .panel .btn[data-act="rollDamage"]`).first();
     if ( !(await dmg.count()) ) { check("item: Damage rolls once", false, "no damage button"); return closePanel(); }
     await dmg.tap();
-    await answer("dialog-damage");
+    await answer("roll-box-damage");
     got = await fresh(before, 1);
     check("item: Damage rolls once", (got.length === 1) && Number.isFinite(got[0].total), JSON.stringify(got));
+    await shot("result-card-attack-damage");
+    card = await cardNow();
+    check("result card: the damage joins it, with the to-hit result kept below", !!card && (card.total === String(got[0]?.total)) && (card.older[0] === String(toHit))
+      && (card.panelTop !== null) && (card.panelTop >= card.bottom), JSON.stringify({ toHit, damage: got[0]?.total, card }));
+    await sleep(4000);
+    card = await cardNow();
+    check("result card: it stays while the weapon's box is open", !!card && (card.total === String(got[0]?.total)), JSON.stringify(card));
     const description = await phone.locator(`${ROOT} .panel .description`).innerText().catch(() => "");
     check("item: the description is shown", description.trim().length > 10, description.slice(0, 60));
     await closePanel();
+    await sleep(300);
+    check("result card: closing the weapon's box puts it away", (await cardNow()) === null);
   });
 
   await step("spell: casting spends a slot", async () => {
@@ -499,6 +658,33 @@ try {
     });
     check("windows: one opened outside an action stays covered", lifted === false);
   });
+  await step("result card: a roll made at the desktop raises no card", async () => {
+    // The same user rolls at the desktop while the phone has a roll box open, and again straight after a phone roll.
+    await phone.evaluate(() => window.__sheetCompanion?.back?.());
+    await tab("Skills");
+    await phone.locator(`${ROOT} .page[data-page="skills"] .row.skill .chip`).first().tap();
+    await phone.locator(`${ROOT} .prompt`).waitFor({ state: "visible", timeout: 7000 });
+    let before = await messages();
+    await desk.evaluate(() => game.user.character.rollSkill({ skill: "ath" }, { configure: false }));
+    let got = await fresh(before, 1);
+    let strip = await phone.locator(`${ROOT} .result .result-total`).innerText().catch(() => "");
+    check("result card: a roll made at the desktop while the phone's roll box is open raises no card", (got.length === 1) && (strip.trim() === String(got[0].total))
+      && ((await cardNow()) === null) && ((await phone.locator(`${ROOT} .prompt`).count()) === 1), JSON.stringify({ got, strip, card: await cardNow() }));
+    before = await messages();
+    await answer(null);
+    got = await fresh(before, 1);
+    const mine = await cardNow();
+    before = await messages();
+    await desk.evaluate(() => game.user.character.rollSkill({ skill: "ath" }, { configure: false }));
+    const theirs = await fresh(before, 1);
+    strip = await phone.locator(`${ROOT} .result .result-total`).innerText().catch(() => "");
+    const after = await cardNow();
+    check("result card: a roll made at the desktop straight after a phone roll leaves the phone's result up", (got.length === 1) && (theirs.length === 1)
+      && (mine?.total === String(got[0].total)) && (after?.text === mine?.text) && (after?.older.length === 0) && (strip.trim() === String(theirs[0].total)),
+      JSON.stringify({ got, theirs, strip, mine, after }));
+    await phone.locator(`${ROOT} .outcome.show`).tap().catch(() => {});
+    await sleep(300);
+  });
   await step("roll privacy: the switch changes this client's roll mode", async () => {
     await tab("More");
     await phone.locator(`${ROOT} .seg`, { hasText: "Only me" }).tap();
@@ -515,7 +701,9 @@ try {
     const strip = (await phone.locator(`${ROOT} .result`).innerText()).replace(/\s+/g, " ");
     const total = await phone.locator(`${ROOT} .result .result-total`).innerText();
     check("roll privacy: a GM only roll is made, and its result is not shown on the phone",
-      (got.length === 1) && (blind?.blind === true) && (blind?.visible === false) && (total.trim() === "?") && strip.includes("Only the GM"), `${JSON.stringify(blind)} strip: ${strip}`);
+      (got.length === 1) && (blind?.blind === true) && (blind?.visible === false) && (total.trim() === "?") && strip.includes("Only the GM")
+      && ((await cardNow())?.total === "?"), `${JSON.stringify(blind)} strip: ${strip} card: ${JSON.stringify(await cardNow())}`);
+    await shot("result-card-gm-only");
     await tab("More");
     await phone.locator(`${ROOT} .seg`, { hasText: "Everyone" }).tap();
     await sleep(800);

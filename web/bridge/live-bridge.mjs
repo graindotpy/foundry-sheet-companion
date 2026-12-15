@@ -36,6 +36,36 @@ export function plainMessage(msg) {
   };
 }
 
+/** Every die of a roll, whether the roll is Foundry's own object or still the plain data it is stored as. */
+function diceOf(roll) {
+  if ( roll?.dice !== undefined ) return list(roll.dice);
+  const found = [];
+  const walk = term => {
+    if ( Array.isArray(term) ) return term.forEach(walk);
+    if ( !term || (typeof term !== "object") ) return;
+    if ( ("faces" in term) && Array.isArray(term.results) ) found.push(term);
+    for ( const key of ["terms", "rolls", "term", "roll"] ) walk(term[key]);
+  };
+  walk(roll?.terms);
+  return found;
+}
+
+/**
+ * What tells one roll's message from any other before it has an id: every formula, total and die as it fell.
+ * The same for a message about to be sent from this client and for that message when it comes back from the server.
+ */
+export function rollPrint(msg) {
+  const rolls = list(msg?.rolls).map(r => {
+    if ( typeof r !== "string" ) return r;
+    try { return JSON.parse(r); } catch { return {}; }
+  });
+  if ( !rolls.length ) return "";
+  return JSON.stringify(rolls.map(r => [String(r?.formula ?? ""), Number(r?.total),
+    diceOf(r).map(d => JSON.stringify([d?.faces, list(d?.results).map(x => x?.result)])).sort()]));
+}
+
+const SENT_MS = 60000;
+
 export class LiveBridge {
   constructor(env, { debounceMs = 50, maxRolls = 10 } = {}) {
     this.env = env;
@@ -44,11 +74,15 @@ export class LiveBridge {
     this.status = "loading";
     this.sheet = null;
     this.rolls = [];
+    /** dnd5e's open roll window as plain data (bridge/prompts.mjs), or null. The sheet draws its own roll box from it. */
+    this.prompt = null;
     this.actions = createActions(env);
     this._subs = new Set();
     this._pending = new Set();
     this._writes = Promise.resolve();
     this._timer = null;
+    /** Rolls this client has sent to the chat and not yet seen come back: [{ print, at }]. */
+    this._sent = [];
   }
 
   subscribe(fn) {
@@ -74,25 +108,57 @@ export class LiveBridge {
     for ( const name of ["updateActor", "createItem", "updateItem", "deleteItem",
       "createActiveEffect", "updateActiveEffect", "deleteActiveEffect"] ) Hooks.on(name, onDoc);
     Hooks.on("updateUser", user => { if ( user?.id === this.env.userId ) this.refresh(); });
+    // The same user may be rolling at the desktop too, and both clients see every message of theirs. Foundry runs
+    // "preCreate" only on the client a message is sent from, so that is where this client's own rolls are noted.
+    Hooks.on("preCreateChatMessage", msg => { this._onSend(msg); });
     Hooks.on("createChatMessage", msg => this._onMessage(msg));
     this.readNow();
     this.setStatus("live");
   }
 
+  /** A message this client is about to send. Never stops or changes it. */
+  _onSend(msg) {
+    try {
+      const print = rollPrint(msg);
+      const now = Date.now();
+      this._sent = this._sent.filter(s => now - s.at < SENT_MS);
+      if ( print ) this._sent.push({ print, at: now });
+    } catch (err) { console.error("Sheet Companion | could not note a roll being sent", err); }
+  }
+
+  /** Whether this message is one this client sent (and not the same user's other client). Each is counted once. */
+  _sentHere(msg) {
+    let print = "";
+    try { print = rollPrint(msg); } catch { return false; }
+    const now = Date.now();
+    const at = this._sent.findIndex(s => (s.print === print) && (now - s.at < SENT_MS));
+    if ( !print || (at < 0) ) return false;
+    this._sent.splice(at, 1);
+    return true;
+  }
+
   _onMessage(msg) {
     const author = msg?.author?.id ?? msg?.user?.id ?? msg?.author;
     if ( author !== this.env.userId ) return;
+    const own = this._sentHere(msg);
     let roll = null;
     try { roll = summariseMessage(plainMessage(msg)); } catch (err) { console.error("Sheet Companion | roll summary failed", err); }
     if ( !roll ) return;
     this.rolls = [roll, ...this.rolls].slice(0, this.maxRolls);
-    this._emit({ type: "roll", roll, rolls: this.rolls });
+    // `own`: rolled from this client. The sheet holds those up on its result card; the rest only join the list.
+    this._emit({ type: "roll", roll, rolls: this.rolls, own });
   }
 
   setStatus(status) {
     if ( status === this.status ) return;
     this.status = status;
     this._emit({ type: "status", status });
+  }
+
+  /** dnd5e opened, changed or closed its roll window. */
+  setPrompt(prompt) {
+    this.prompt = prompt ?? null;
+    this._emit({ type: "prompt", prompt: this.prompt });
   }
 
   /** Re-read the character soon. A burst of changes gives one update. */

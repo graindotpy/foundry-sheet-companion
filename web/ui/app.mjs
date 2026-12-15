@@ -6,6 +6,8 @@ import { h, actButton } from "./dom.mjs";
 import { buildPages } from "../model/sheet.mjs";
 import { PAGES } from "./pages.mjs";
 import { PANELS } from "./panels.mjs";
+import { promptPanel, patchPrompt } from "./prompt.mjs";
+import { buildPrompt } from "../model/prompt.mjs";
 import { pageIndexAt, startIndex } from "./pager.mjs";
 
 const STATUS_TEXT = {
@@ -15,6 +17,8 @@ const STATUS_TEXT = {
   snapshot: "Showing your last-known sheet while the game loads…"
 };
 const LONG_PRESS_MS = 450;
+const PROMPT_TYPING_MS = 450;
+const ANSWER_WAIT_MS = 3000;
 const PAGE_KEY = "sheet-companion.page";
 
 export function mount(rootEl, bridge, host, opts = {}) {
@@ -27,20 +31,28 @@ export function mount(rootEl, bridge, host, opts = {}) {
   const stripEl = h("nav", { class: "strip", "aria-label": "Pages" });
   const pagerEl = h("main", { class: "pager" });
   const toastEl = h("div", { class: "toast", role: "alert" });
+  const outcomeEl = h("button", { type: "button", class: "outcome", dataset: { outcome: "1" } });
   const resultEl = h("button", { type: "button", class: "result", dataset: { panel: "rolls" } });
   const scrimEl = h("div", { class: "scrim", dataset: { close: "1" } });
   const panelEl = h("div", { class: "panel", role: "dialog", "aria-modal": "true" });
-  const app = h("div", { class: "app" }, headEl, bannerEl, stripEl, pagerEl, toastEl, resultEl, scrimEl, panelEl);
+  const app = h("div", { class: "app" }, headEl, bannerEl, stripEl, pagerEl, toastEl, resultEl, scrimEl, panelEl, outcomeEl);
   shadow.append(css, app);
 
   const remember = {
     get: () => { try { return localStorage.getItem(PAGE_KEY) ?? ""; } catch { return ""; } },
     set: id => { try { localStorage.setItem(PAGE_KEY, id); } catch { /* storage unavailable */ } }
   };
-  const state = { pageId: remember.get(), panel: null, rolls: bridge.rolls ?? [], model: buildPages(bridge.sheet) };
+  const state = { pageId: remember.get(), panel: null, rolls: bridge.rolls ?? [], model: buildPages(bridge.sheet),
+    /** dnd5e's roll window, ready to draw as the sheet's own roll box (model/prompt.mjs), and what was entered in it. */
+    prompt: buildPrompt(bridge.prompt), promptValues: {},
+    /** The results held up at the top of the screen, newest first. */
+    outcome: [] };
   const sections = new Map();
   let toastTimer = null;
-
+  let typingTimer = null;
+  /** Roll box fields changed since dnd5e was last told. */
+  const unsent = new Set();
+  let drawnPrompt = null;
   const ctx = () => ({
     model: state.model,
     rolls: state.rolls,
@@ -135,17 +147,52 @@ export function mount(rootEl, bridge, host, opts = {}) {
       : h("span", { class: "result-line quiet" }, "Tap a gold number to roll it. Hold it to roll without options."));
   }
 
+  /** The roll box, when a roll is waiting on the player, sits over whatever panel was open and gives way to it again. */
   function drawPanel() {
-    const open = !!state.panel;
+    const open = !!(state.prompt || state.panel);
     app.classList.toggle("panel-open", open);
+    // The same roll window in a new state (the formula followed a bonus, or the sheet changed under it) is brought up
+    // to date where it stands, so the keyboard and what is being typed stay put.
+    const p = state.prompt;
+    if ( p && (drawnPrompt?.id === p.id) && (drawnPrompt.shape === p.shape) && panelEl.querySelector(".prompt") ) {
+      patchPrompt(panelEl, p, state.promptValues);
+      return;
+    }
+    drawnPrompt = p ? { id: p.id, shape: p.shape } : null;
     panelEl.replaceChildren(...(open ? [
-      h("button", { type: "button", class: "panel-close", dataset: { close: "1" }, "aria-label": "Close" }, "Close"),
-      PANELS[state.panel.type]?.(state.panel, ctx()) ?? ""] : []));
+      h("button", { type: "button", class: "panel-close", dataset: { close: "1" }, "aria-label": state.prompt ? "Cancel the roll" : "Close" },
+        state.prompt ? "Cancel" : "Close"),
+      state.prompt ? promptPanel(state.prompt, state.promptValues) : (PANELS[state.panel.type]?.(state.panel, ctx()) ?? "")] : []));
+  }
+
+  /** The result card: what was just rolled, large, at the top of the screen, over anything else. */
+  function drawOutcome() {
+    const [top, ...older] = state.outcome;
+    outcomeEl.className = top ? `outcome show ${top.kind}${top.crit ? " crit" : ""}${top.fumble ? " fumble" : ""}` : "outcome";
+    outcomeEl.setAttribute("aria-label", top ? `${top.label}: ${top.total}. Tap to put away.` : "");
+    const note = r => r.hidden ? "" : r.crit ? "Natural 20" : r.fumble ? "Natural 1" : "";
+    outcomeEl.replaceChildren(...(top ? [
+      h("span", { class: "outcome-main" },
+        h("span", { class: "outcome-total" }, String(top.total)),
+        h("span", { class: "row-main" },
+          h("span", { class: "outcome-label" }, top.label),
+          h("span", { class: "row-meta" }, [note(top), top.formula, top.dice && `(${top.dice})`].filter(Boolean).join("   ")))),
+      ...older.map(r => h("span", { class: `outcome-older ${r.kind}${r.crit ? " crit" : ""}${r.fumble ? " fumble" : ""}` },
+        h("span", { class: "outcome-older-total" }, String(r.total)),
+        h("span", { class: "row-meta" }, [r.label, note(r)].filter(Boolean).join("   "))))] : []));
+    // An open panel stops short of the card, so both can be read.
+    app.style.setProperty("--outcome-room", top ? `${outcomeEl.offsetHeight + 20}px` : "0px");
+  }
+
+  function clearOutcome() {
+    if ( !state.outcome.length ) return;
+    state.outcome = [];
+    drawOutcome();
   }
 
   function drawAll() {
     state.model = buildPages(bridge.sheet);
-    drawHead(); drawBanner(); drawPages(); drawStrip(); drawResult(); drawPanel();
+    drawHead(); drawBanner(); drawPages(); drawStrip(); drawResult(); drawPanel(); drawOutcome();
   }
 
   function toast(message, level = "info") {
@@ -158,6 +205,8 @@ export function mount(rootEl, bridge, host, opts = {}) {
   /* ---------- panels ---------- */
 
   function openPanel(panel) {
+    // A new box starts with a clean top of the screen: the card belongs to the box (or the roll) before it.
+    clearOutcome();
     state.panel = panel;
     drawPanel();
     if ( (panel.type === "item") && (bridge.status === "live") ) {
@@ -169,11 +218,89 @@ export function mount(rootEl, bridge, host, opts = {}) {
     }
   }
 
+  /** Close what is on top: the roll box (which cancels that roll and shows the panel under it again), else the panel. */
   function closePanel() {
-    if ( !state.panel ) return false;
+    if ( state.prompt ) {
+      const id = state.prompt.id;
+      clearTimeout(typingTimer);
+      unsent.clear();
+      state.prompt = null;
+      state.promptValues = {};
+      drawPanel();
+      bridge.act("promptCancel", { id });
+      return true;
+    }
+    if ( !state.panel ) {
+      // With nothing open, Back puts the result card away before the app steps aside.
+      if ( !state.outcome.length ) return false;
+      clearOutcome();
+      return true;
+    }
     state.panel = null;
     drawPanel();
+    // The results stayed up for as long as their box was open.
+    clearOutcome();
     return true;
+  }
+
+  /* ---------- the roll box ---------- */
+
+  function onPrompt(raw) {
+    const was = state.prompt;
+    const view = buildPrompt(raw);
+    state.prompt = view;
+    if ( !view ) {
+      clearTimeout(typingTimer);
+      unsent.clear();
+      state.promptValues = {};
+      if ( was ) drawPanel();
+      return;
+    }
+    if ( was?.id !== view.id ) {
+      clearTimeout(typingTimer);
+      unsent.clear();
+      state.promptValues = {};
+      // A new roll starts with a clean top of the screen, so the last result is not taken for this one's. Inside an
+      // item's box the card stays: the to-hit result is wanted while the damage is rolled.
+      if ( state.panel?.type !== "item" ) clearOutcome();
+    }
+    drawPanel();
+  }
+
+  /** Pass on what was entered and not yet sent (every such field, in one go), so dnd5e's formulas follow it. */
+  function sendPrompt() {
+    clearTimeout(typingTimer);
+    const names = [...unsent];
+    unsent.clear();
+    if ( !state.prompt || !names.length ) return;
+    bridge.act("promptSet", { id: state.prompt.id, values: Object.fromEntries(names.map(n => [n, state.promptValues[n]])) });
+  }
+
+  function setPromptField(el) {
+    if ( !state.prompt ) return;
+    const name = el.dataset.promptField;
+    const values = state.promptValues;
+    if ( el.dataset.toggle ) values[name] = el.getAttribute("aria-pressed") !== "true";
+    else if ( "value" in el.dataset ) values[name] = el.dataset.value;
+    else values[name] = el.value;
+    if ( el.tagName !== "INPUT" ) patchPrompt(panelEl, state.prompt, values);
+    unsent.add(name);
+    sendPrompt();
+  }
+
+  async function answerPrompt(button) {
+    if ( !state.prompt || panelEl.querySelector('.answer[aria-busy="true"]') ) return;
+    // The answer carries everything that was entered, sent or not.
+    clearTimeout(typingTimer);
+    unsent.clear();
+    for ( const b of panelEl.querySelectorAll(".answer") ) b.setAttribute("aria-busy", "true");
+    const id = state.prompt.id;
+    const free = () => { for ( const b of panelEl.querySelectorAll(".answer") ) b.removeAttribute("aria-busy"); };
+    const result = await bridge.act("promptPress", { id, action: button.dataset.promptPress, values: state.promptValues });
+    // A refused answer leaves the box open to try again. A taken one closes it from dnd5e's side, as its window
+    // closes; should dnd5e keep its window open after all, the box can be answered again.
+    if ( !result?.ok ) free();
+    else setTimeout(() => { if ( state.prompt?.id === id ) free(); }, ANSWER_WAIT_MS);
   }
 
   function padKey(key) {
@@ -231,10 +358,13 @@ export function mount(rootEl, bridge, host, opts = {}) {
 
   app.addEventListener("click", event => {
     if ( swallowClick ) { swallowClick = false; event.preventDefault(); return; }
-    const target = event.target.closest?.("[data-key],[data-close],[data-host],[data-act],[data-panel],[data-page]");
+    const target = event.target.closest?.("[data-outcome],[data-prompt-press],[data-prompt-field],[data-key],[data-close],[data-host],[data-act],[data-panel],[data-page]");
     if ( !target ) return;
     const d = target.dataset;
-    if ( d.key ) padKey(d.key);
+    if ( d.outcome ) clearOutcome();
+    else if ( d.promptPress ) answerPrompt(target);
+    else if ( d.promptField ) { if ( target.tagName === "BUTTON" ) setPromptField(target); }
+    else if ( d.key ) padKey(d.key);
     else if ( d.close ) closePanel();
     else if ( d.host ) hostActions[d.host]?.();
     else if ( d.act ) run(target, false);
@@ -242,6 +372,30 @@ export function mount(rootEl, bridge, host, opts = {}) {
     else if ( d.panel === "hp" ) openPanel({ type: "hp", entry: "" });
     else if ( d.panel ) openPanel({ type: d.panel });
     else if ( d.page ) goTo(d.page, true);
+  });
+
+  // Typing in the roll box: the formula follows after a pause, and at once when a list choice is made.
+  panelEl.addEventListener("input", event => {
+    const el = event.target.closest?.("input[data-prompt-field]");
+    if ( !el || !state.prompt ) return;
+    state.promptValues[el.dataset.promptField] = el.value;
+    unsent.add(el.dataset.promptField);
+    clearTimeout(typingTimer);
+    typingTimer = setTimeout(sendPrompt, PROMPT_TYPING_MS);
+  });
+  panelEl.addEventListener("change", event => {
+    const el = event.target.closest?.("select[data-prompt-field]");
+    if ( el ) setPromptField(el);
+  });
+  // The keyboard opening leaves the box less room: the field being typed in is kept in view, clear of the answers.
+  const showField = () => {
+    const el = shadow.activeElement;
+    if ( el?.matches?.("input[data-prompt-field]") ) el.scrollIntoView({ block: "nearest" });
+  };
+  panelEl.addEventListener("focusin", () => setTimeout(showField, 50));
+  panelEl.addEventListener("keydown", event => {
+    // "Done" on the phone's keyboard puts the keyboard away. It never rolls: the answers are the buttons.
+    if ( (event.key === "Enter") && event.target.matches?.("input[data-prompt-field]") ) { event.preventDefault(); event.target.blur(); }
   });
 
   function goTo(pageId, smooth) {
@@ -259,6 +413,8 @@ export function mount(rootEl, bridge, host, opts = {}) {
       state.pageId = page.id;
       remember.set(page.id);
       drawStrip();
+      // Moving on to another page puts away a result that has no box holding it up.
+      if ( !state.panel && !state.prompt ) clearOutcome();
     }, 80);
   }, { passive: true });
 
@@ -270,7 +426,7 @@ export function mount(rootEl, bridge, host, opts = {}) {
     const later = globalThis.requestAnimationFrame ?? (fn => setTimeout(fn, 32));
     later(() => later(() => app.classList.add("ready")));
   });
-  const onResize = () => placePager();
+  const onResize = () => { placePager(); setTimeout(showField, 50); };
   globalThis.addEventListener?.("resize", onResize);
 
   /* ---------- bridge ---------- */
@@ -279,12 +435,16 @@ export function mount(rootEl, bridge, host, opts = {}) {
     if ( event.type === "sheet" ) drawAll();
     else if ( event.type === "status" ) { drawBanner(); drawPages(); drawPanel(); }
     else if ( event.type === "toast" ) toast(event.message, event.level);
+    else if ( event.type === "prompt" ) onPrompt(event.prompt);
     else if ( event.type === "roll" ) {
       state.rolls = event.rolls ?? [event.roll, ...state.rolls].slice(0, 10);
       drawResult();
-      if ( state.panel ) {
-        if ( state.panel.type === "rolls" ) drawPanel();
-        else toast(`${event.roll.label}: ${event.roll.total}`);
+      if ( (state.panel?.type === "rolls") && !state.prompt ) drawPanel();
+      // Rolls made from this phone go up on the card. One made on the desktop only joins the list of last rolls.
+      if ( event.own ) {
+        // While an item's box is open its rolls collect (to hit, then damage). Otherwise the card shows the one roll.
+        state.outcome = state.panel?.type === "item" ? [event.roll, ...state.outcome].slice(0, 3) : [event.roll];
+        drawOutcome();
       }
     }
   });

@@ -175,7 +175,7 @@ h2 { font: 700 15px/1.2 var(--serif); color: var(--muted); padding-bottom: 6px; 
 .roll-total { font-size: 24px; }
 
 /* Toast */
-.toast { position: absolute; left: 16px; right: 16px; top: calc(var(--inset-top) + 10px); z-index: 5; padding: 12px 14px; border-radius: 10px; background: var(--ink); color: var(--night); font-size: 15px; transform: translateY(-12px); opacity: 0; visibility: hidden; pointer-events: none; }
+.toast { position: absolute; left: 16px; right: 16px; top: calc(var(--inset-top) + 10px); z-index: 7; padding: 12px 14px; border-radius: 10px; background: var(--ink); color: var(--night); font-size: 15px; transform: translateY(-12px); opacity: 0; visibility: hidden; pointer-events: none; }
 .toast.show { transform: none; opacity: 1; visibility: visible; }
 /* Nothing glides until the page has been drawn once (class "ready", set in app.mjs): otherwise the hidden message bar
    and panel are seen sliding away as the stylesheet arrives. */
@@ -187,7 +187,7 @@ h2 { font: 700 15px/1.2 var(--serif); color: var(--muted); padding-bottom: 6px; 
 /* Bottom panel */
 .scrim { position: absolute; inset: 0; background: rgba(10, 12, 24, 0.6); opacity: 0; pointer-events: none; z-index: 3; }
 .ready .scrim { transition: opacity 0.15s; }
-.panel { position: absolute; left: 0; right: 0; bottom: 0; z-index: 4; max-height: 86%; overflow-y: auto; overscroll-behavior: contain; background: var(--night); border-top: 2px solid var(--brass); border-radius: 16px 16px 0 0; padding: 8px 16px calc(20px + var(--inset-bottom)); transform: translateY(105%); }
+.panel { position: absolute; left: 0; right: 0; bottom: 0; z-index: 4; max-height: min(86%, calc(100% - var(--inset-top) - var(--outcome-room, 0px))); overflow-y: auto; overscroll-behavior: contain; background: var(--night); border-top: 2px solid var(--brass); border-radius: 16px 16px 0 0; padding: 8px 16px calc(20px + var(--inset-bottom)); transform: translateY(105%); }
 .ready .panel { transition: transform 0.18s ease-out; }
 .panel-open .scrim { opacity: 1; pointer-events: auto; }
 .panel-open .panel { transform: none; }
@@ -206,6 +206,50 @@ h2 { font: 700 15px/1.2 var(--serif); color: var(--muted); padding-bottom: 6px; 
 .key:active { background: var(--rule); }
 .log { margin-top: 12px; font: 400 12px/1.45 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); user-select: text; -webkit-user-select: text; }
 
+/* The roll box: dnd5e's choices for one roll, in the sheet's own hand. The formula is dnd5e's and follows the choices. */
+.formula { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-top: 12px; padding: 12px 14px; background: var(--dusk); border-radius: 10px; }
+.formula-text { font: 700 22px/1.2 var(--tight); color: var(--brass); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; min-width: 0; }
+.formula-kind { flex: none; font-size: 13px; color: var(--muted); }
+.ask { display: grid; gap: 6px; margin-top: 12px; }
+.ask-label { font-size: 13px; color: var(--muted); }
+.input { width: 100%; min-height: 48px; margin: 0; padding: 0 12px; border: 1.5px solid var(--rule); border-radius: 10px; background: var(--night); color: var(--ink); font: 500 17px/1.2 var(--sans); user-select: text; -webkit-user-select: text; appearance: none; -webkit-appearance: none; }
+.input:focus { border-color: var(--brass); outline: none; }
+.input::placeholder { color: var(--muted); opacity: 0.75; }
+select.input { padding-right: 36px; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%); background-position: calc(100% - 19px) 21px, calc(100% - 13px) 21px; background-size: 6px 6px; background-repeat: no-repeat; }
+.choices { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.choices.of3 { grid-template-columns: repeat(3, 1fr); }
+.choices .seg { padding: 0 4px; }
+.answers { display: grid; gap: 10px; margin-top: 20px; }
+.answers.of2 { grid-template-columns: 1fr 1fr; }
+/* Three answers (advantage, normal, disadvantage): the plain roll is the wide one nearest the thumb. */
+.answers.of3 { grid-template-columns: 1fr 1fr; }
+.answers.of3 .primary { grid-column: 1 / -1; order: 1; }
+.answer { min-height: 56px; padding: 0 8px; font-weight: 700; }
+/* The answers stay in reach when the box is taller than the room left for it (the keyboard is open): the rest scrolls under them. */
+@media (min-height: 460px) {
+  .panel:has(.prompt) { scroll-padding-bottom: 168px; }
+  .panel:has(.answers.of2), .panel:has(.answers.of1) { scroll-padding-bottom: 102px; }
+  .answers { position: sticky; bottom: calc(-20px - var(--inset-bottom)); z-index: 1; margin: 8px 0 calc(-20px - var(--inset-bottom)); padding: 12px 0 calc(20px + var(--inset-bottom)); background: linear-gradient(to bottom, transparent, var(--night) 12px); }
+}
+.ask.inline { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 14px; }
+.ask.inline .ask-label { font-size: 15px; color: var(--ink); }
+
+/* The result card: what was just rolled, held up at the top over everything until its box is closed or it is tapped. */
+.outcome { position: absolute; left: 12px; right: 12px; top: calc(var(--inset-top) + 8px); z-index: 6; display: grid; gap: 8px; padding: 12px 16px; background: var(--dusk); border: 2px solid var(--brass); border-radius: 14px; box-shadow: 0 12px 32px rgba(5, 6, 14, 0.7); transform: translateY(-16px); opacity: 0; visibility: hidden; pointer-events: none; }
+.outcome.show { transform: none; opacity: 1; visibility: visible; pointer-events: auto; }
+.ready .outcome { transition: transform 0.18s ease-out, opacity 0.18s ease-out, visibility 0s 0.18s; }
+.ready .outcome.show { transition: transform 0.18s ease-out, opacity 0.18s ease-out; }
+.outcome-main { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 16px; }
+.outcome-total { min-width: 68px; text-align: center; font: 700 56px/1 var(--tight); color: var(--brass); font-variant-numeric: tabular-nums; }
+.outcome-label { font: 700 18px/1.25 var(--serif); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
+.outcome .row-meta { white-space: normal; overflow-wrap: anywhere; }
+.outcome.crit { border-color: var(--mend); }
+.outcome.crit .outcome-total, .outcome-older.crit .outcome-older-total { color: var(--mend); }
+.outcome.fumble { border-color: var(--harm); }
+.outcome.fumble .outcome-total, .outcome-older.fumble .outcome-older-total { color: var(--harm); }
+.outcome-older { display: grid; grid-template-columns: 68px minmax(0, 1fr); align-items: baseline; gap: 16px; padding-top: 8px; border-top: 1px solid var(--rule); }
+.outcome-older-total { text-align: center; font: 700 24px/1 var(--tight); font-variant-numeric: tabular-nums; }
+
 @media (prefers-reduced-motion: reduce) {
-  .ready .toast, .ready .toast.show, .ready .panel, .ready .scrim { transition: none; }
+  .ready .toast, .ready .toast.show, .ready .panel, .ready .scrim, .ready .outcome, .ready .outcome.show { transition: none; }
 }
