@@ -839,7 +839,7 @@ try {
     const told = (await gmPhone.locator(`${ROOT} .toast`).innerText().catch(() => "")).replace(/\s+/g, " ");
     await sleep(5000); // a data update of this small world would be over by now, and would have stamped the new version
     const who = await gmPhone.evaluate(() => ({ name: game.user.name, gm: game.user.isGM, character: game.user.character?.name ?? null,
-      stoodDown: window.__sheetCompanion.stoodDown, stoodDownAt: window.__sheetCompanion.stoodDownAt, isActiveGM: game.user.isActiveGM,
+      stoodDown: window.__sheetCompanion.stoodDown, stoodDownAt: window.__sheetCompanion.stoodDownAt, heldAt: window.__sheetCompanion.heldAt, isActiveGM: game.user.isActiveGM,
       activeGM: game.users.activeGM?.name ?? null, dataUpdateWaiting: window.__sheetCompanion.dataUpdateWaiting,
       updating: [...document.querySelectorAll("#notifications .notification")].map(n => n.textContent.trim().slice(0, 60)).filter(t => /migrat|updat/i.test(t)).join(" | ") }));
     const after = await gm.evaluate(async () => {
@@ -850,7 +850,8 @@ try {
     if ( data.stale ) check("GM phone: a data update waiting after a dnd5e upgrade is left to the desktop, and the GM is told", (after.now === "5.0.0") && (after.restored === data.was)
       && (who.dataUpdateWaiting === true) && /on the desktop/.test(told) && !who.updating, JSON.stringify({ after, told, who }));
     else info("GM phone: this dnd5e asks for no data update from 5.0.0, so the hold was not exercised", JSON.stringify(data));
-    check("GM phone: it stood down before the game was ready", ["setup", "starting"].includes(who.stoodDownAt), who.stoodDownAt);
+    check("GM phone: it stood down, and held the data update, before the game was ready", ["setup", "starting"].includes(who.stoodDownAt) && ["setup", "starting"].includes(who.heldAt),
+      `stood down at ${who.stoodDownAt}, held at ${who.heldAt}`);
     const view = await encNow(gmPhone);
     const head = (await gmPhone.locator(`${ROOT} .head`).innerText()).replace(/\s+/g, " ").trim();
     const tabs = (await gmPhone.locator(`${ROOT} .tab`).allTextContents()).join(", ");

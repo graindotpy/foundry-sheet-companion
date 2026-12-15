@@ -87,7 +87,8 @@ function newer(a, b) {
  * `needsMigrationVersion` from its own manifest, so on this client that comparison is made to come out "up to
  * date". Only this client's copy of those two values changes: nothing is written, and the desktop still does the
  * work the next time it opens the world. Must run before the game is ready.
- * @returns {boolean} Whether the world was waiting for that work (so the GM can be told to open the desktop).
+ * @returns {boolean} Whether the world was waiting for that work after an upgrade (so the GM can be told to open the
+ *   desktop). A world that was never stamped with a version is held back too, but nothing is said about it.
  */
 export function leaveMigration({ user, system, world, settings }) {
   if ( !user?.isGM || (system?.id !== "dnd5e") ) return false;
@@ -98,7 +99,7 @@ export function leaveMigration({ user, system, world, settings }) {
     const needs = system.flags?.needsMigrationVersion;
     if ( system.flags ) system.flags.needsMigrationVersion = "0";
     if ( !done && world?.flags ) world.flags.dnd5e = { ...world.flags.dnd5e, version: system.version };
-    return !done || (!!needs && newer(needs, done));
+    return !!done && !!needs && newer(needs, done);
   } catch (err) {
     console.error("Sheet Companion | could not leave the data update to the desktop", err);
     return false;

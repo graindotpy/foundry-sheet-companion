@@ -298,8 +298,10 @@ test("a GM login leaves dnd5e's update of the world's data to the desktop", () =
   assert.equal(leaveMigration(current), false);
   assert.equal(dnd5eWouldMigrate(current), false);
 
+  // Never stamped (a new world): held back as well, with nothing to tell the GM.
   const never = game("");
-  assert.equal(leaveMigration(never), true);
+  assert.equal(dnd5eWouldMigrate(never), true);
+  assert.equal(leaveMigration(never), false);
   assert.equal(dnd5eWouldMigrate(never), false);
   const legacy = game("", { world: { flags: { dnd5e: { version: "5.3.1" } } } });
   assert.equal(leaveMigration(legacy), false);
@@ -312,7 +314,9 @@ test("a GM login leaves dnd5e's update of the world's data to the desktop", () =
   const other = game("1.0.0", { system: { id: "pf2e", version: "7", flags: { needsMigrationVersion: "9" } } });
   assert.equal(leaveMigration(other), false);
   assert.equal(other.system.flags.needsMigrationVersion, "9");
-  assert.equal(leaveMigration(game("", { settings: { get: () => { throw new Error("not registered"); } } })), true);
+  const odd = game("", { settings: { get: () => { throw new Error("not registered"); } } });
+  assert.equal(leaveMigration(odd), false);
+  assert.equal(odd.system.flags.needsMigrationVersion, "0");
   assert.equal(leaveMigration({}), false);
 });
 
