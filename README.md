@@ -22,7 +22,7 @@ Needs Android 8 or newer with an up-to-date Android System WebView (Foundry 13 w
 
 ## Using it
 
-- Swipe between pages: Abilities, Skills, Actions, Spells, Inventory, Features and More.
+- Swipe between pages: Abilities, Skills, Actions, Spells, Inventory, Features, Encounter and More.
 - Tap a brass chip to roll. The roll box comes up from the bottom with dnd5e's own choices for that roll:
   the formula, a situational bonus (the formula follows as you type), attack mode or damage type where the
   roll has one, who sees it, and Advantage, Normal or Disadvantage (Critical Hit or Normal for damage).
@@ -33,6 +33,11 @@ Needs Android 8 or newer with an up-to-date Android System WebView (Foundry 13 w
 - Tap an item or spell for its buttons (use, attack, damage) and description. Using a spell spends the slot,
   exactly as on the desktop sheet.
 - Tap the hit points to damage, heal or set temporary hit points.
+- Encounter shows the fight that is running in the game: the round, everyone in initiative order, whose turn
+  it is, who is defeated, and conditions. It shows what Foundry's own combat tracker would show you, so hit
+  points appear only for combatants you may see them for, and a combatant the GM has hidden isn't listed.
+  It follows the game by itself, tells you when your turn comes up, and keeps the screen on while that page is
+  open. A dot on the tab means a fight is under way. It is for looking, not for running the fight.
 - More has short and long rest, who sees your rolls, and the connection.
 - Rolls land in the game's chat like any other roll of yours. The strip at the bottom shows your last result;
   tap it for the last ten.
@@ -42,6 +47,20 @@ Needs Android 8 or newer with an up-to-date Android System WebView (Foundry 13 w
   on the phone, log in on the desktop, then reconnect the phone.
 - The app lets go of the game a few seconds after it leaves the screen (Android would freeze it anyway) and
   reconnects when you come back. While it loads you see the last sheet it knew, marked as not live.
+
+## As a second screen when you run the game
+
+Log in on the phone as the same GM user you use on the desktop. A GM login has no character, so the app opens
+on the Encounter page, with every combatant, hidden ones marked, and everyone's hit points.
+
+The phone is a display only. Foundry gives some jobs to "the active GM" (starting and ending each turn, on
+which dnd5e recharges abilities, for one), and it would hand them to both of your screens. The app tells its
+own copy of Foundry that it is not the active GM, so those jobs run once, on your desktop. Keep the desktop
+logged in while you run the game: with only the phone connected, nobody does them.
+
+The same goes for the update dnd5e makes to a world's data after a system upgrade, which it would otherwise
+start on whichever GM screen opens the game first. The phone never starts it. If one is waiting, the app says
+so: open the game on the desktop once and let it finish.
 
 ## Updating
 
@@ -66,10 +85,15 @@ The app is a thin shell around two web views.
 - The **local view** shows the address form, the last-known sheet and connection errors before the game is up.
 
 Two clients as one user would make dnd5e's "my own change" automation run twice (a second concentration
-prompt, for example). The phone relabels its copy of those messages so the automation runs once.
+prompt, for example). The phone relabels its copy of those messages so the automation runs once. For a player
+that covers changes to characters; for a GM login it covers every change made at the desktop.
+
+The Encounter page reads the running combat by the same rules as Foundry's combat tracker (what is listed,
+whose hit points show). It changes nothing in the game.
 
 What the app keeps on the phone: the game address, the web view's login cookie, and the last-known sheet. It
-never stores your password, reads or writes anything but your own character, or writes world settings.
+never stores your password, never writes anything but your own character, reads only that character and the
+running encounter, and writes no world settings.
 
 Not supported yet: hosts that log you in on another site first (The Forge, single sign-on), other game systems,
 and roll automation modules such as Midi-QOL beyond a single Use button.

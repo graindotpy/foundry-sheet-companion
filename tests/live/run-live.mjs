@@ -99,6 +99,9 @@ try {
       const mine = game.messages.filter(m => m.author?.id === user.id).map(m => m.id);
       if ( mine.length ) await ChatMessage.deleteDocuments(mine);
     }
+    if ( window.__scDataVersion !== undefined ) { await game.settings.set("dnd5e", "systemMigrationVersion", window.__scDataVersion); delete window.__scDataVersion; }
+    for ( const c of game.combats.filter(c => c.flags?.world?.scTest) ) await c.delete();
+    for ( const sc of game.scenes.filter(sc => sc.name.startsWith("SC ")) ) await sc.delete();
     for ( const a of game.actors.filter(a => a.name.startsWith("SC ")) ) await a.delete();
     for ( const u of game.users.filter(u => u.name === PLAYER) ) await u.delete();
   }, { PLAYER });
@@ -155,18 +158,22 @@ try {
   await plainCtx.close();
 
   /* ---------- Phone: what the app gives the page ---------- */
-  const phoneCtx = await browser.newContext({
-    viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true,
-    userAgent: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36"
-  });
-  await phoneCtx.addInitScript({ path: join(WEB, "loader.js") });
-  await phoneCtx.route("**/__sheet_companion__/**", route => {
-    const rel = new URL(route.request().url()).pathname.split("/__sheet_companion__/")[1] ?? "";
-    const file = normalize(join(WEB, rel));
-    if ( !file.startsWith(WEB) || !existsSync(file) ) return route.fulfill({ status: 404, body: "not found" });
-    return route.fulfill({ status: 200, contentType: TYPES[extname(file)] ?? "application/octet-stream", body: readFileSync(file),
-      headers: { "cache-control": "no-store" } });
-  });
+  const newPhone = async () => {
+    const ctx = await browser.newContext({
+      viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true,
+      userAgent: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36"
+    });
+    await ctx.addInitScript({ path: join(WEB, "loader.js") });
+    await ctx.route("**/__sheet_companion__/**", route => {
+      const rel = new URL(route.request().url()).pathname.split("/__sheet_companion__/")[1] ?? "";
+      const file = normalize(join(WEB, rel));
+      if ( !file.startsWith(WEB) || !existsSync(file) ) return route.fulfill({ status: 404, body: "not found" });
+      return route.fulfill({ status: 200, contentType: TYPES[extname(file)] ?? "application/octet-stream", body: readFileSync(file),
+        headers: { "cache-control": "no-store" } });
+    });
+    return ctx;
+  };
+  const phoneCtx = await newPhone();
   const phone = await phoneCtx.newPage();
   const phoneErrors = [];
   const phoneLog = [];
@@ -710,6 +717,210 @@ try {
     const back = await phone.evaluate(() => game.settings.get("core", "rollMode"));
     check("roll privacy: the switch changes this client's roll mode", (mode === "selfroll") && (back === "publicroll"), `${mode} then ${back}`);
   });
+  /* ---------- the encounter: a player's view, then the same GM user on a phone ---------- */
+  /** The Encounter page as drawn on a phone-sized page. */
+  const encNow = pg => pg.evaluate(ROOT => {
+    const root = document.querySelector(ROOT).shadowRoot;
+    const page = root.querySelector('.page[data-page="encounter"]');
+    const text = el => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
+    return {
+      on: text(root.querySelector(".tab.on")), live: !!root.querySelector(".tab.live"), round: text(page?.querySelector(".enc-round")),
+      yours: !!page?.querySelector(".enc-yours"), empty: text(page?.querySelector(".empty")), toast: text(root.querySelector(".toast")),
+      awake: window.__sheetCompanionAwake === true,
+      rows: [...(page?.querySelectorAll(".enc-row") ?? [])].map(r => ({
+        name: (r.querySelector(".row-name")?.firstChild?.textContent ?? "").trim(), init: text(r.querySelector(".enc-init")),
+        hp: text(r.querySelector(".enc-hp-value")).replace(/\s+/g, ""), meta: text(r.querySelector(".row-meta")),
+        tags: [...r.querySelectorAll(".enc-tag")].map(text).join(), active: r.classList.contains("active"), defeated: r.classList.contains("defeated") }))
+    };
+  }, ROOT);
+  const names = view => view.rows.map(r => r.name).join(", ");
+  const row = (view, name) => view.rows.find(r => r.name === name) ?? {};
+  /** What Foundry's own tracker would list for this page's user, by Foundry's own rules. */
+  const foundrySees = (pg, id) => pg.evaluate(id => game.combats.get(id)?.turns.filter(c => c.visible).map(c => c.name).join(", ") ?? "", id);
+  let fight = null;
+  let gmPhoneCtx = null;
+  await step("encounter: the page is empty until a fight runs", async () => {
+    await phone.evaluate(() => window.__sheetCompanion?.back?.());
+    await tab("Encounter");
+    await sleep(900);
+    const view = await encNow(phone);
+    check("encounter: the page is empty until a fight runs", (view.on === "Encounter") && view.empty.includes("No encounter is running") && !view.live && !view.awake, JSON.stringify(view));
+    await shot("encounter-none");
+  });
+  await step("encounter: a player sees the turn order Foundry would show them", async () => {
+    // The GM sets up a fight the usual way: tokens on a scene (two goblins from one actor, one of them hidden, an ally
+    // the players may watch, the hero), an encounter with all of them, initiative set, combat begun.
+    fight = await gm.evaluate(async ({ actorId, HERO }) => {
+      const npc = (name, hp, ownership = { default: 0 }) => Actor.create({ name, type: "npc", ownership, system: { attributes: { hp: { value: hp, max: hp } } } });
+      const goblin = await npc("SC Goblin", 7);
+      const ally = await npc("SC Ally", 27, { default: 2 });
+      const scene = await Scene.create({ name: "SC Scene", width: 1000, height: 1000 });
+      const place = async (actor, more) => (await actor.getTokenDocument({ x: 100, y: 100, ...more })).toObject();
+      const made = await scene.createEmbeddedDocuments("Token", [
+        await place(goblin, { name: "SC Goblin A", actorLink: false, x: 100 }),
+        await place(game.actors.get(actorId), { name: HERO, actorLink: true, x: 200 }),
+        await place(ally, { actorLink: true, x: 300 }),
+        await place(goblin, { name: "SC Lurker", actorLink: false, hidden: true, x: 400 }),
+        await place(goblin, { name: "SC Goblin B", actorLink: false, x: 500 })]);
+      // Foundry hands the new tokens back in an order of its own, so they are picked out by name.
+      const tokens = ["SC Goblin A", HERO, "SC Ally", "SC Lurker", "SC Goblin B"].map(name => made.find(t => t.name === name));
+      if ( tokens.some(t => !t) ) throw new Error(`tokens made: ${made.map(t => t.name).join(", ")}`);
+      const combat = await Combat.create({ flags: { world: { scTest: true } } });
+      await combat.activate();
+      const inits = [19, 15, 12, 10, 5];
+      await combat.createEmbeddedDocuments("Combatant", tokens.map((t, i) => ({ tokenId: t.id, sceneId: scene.id, actorId: t.actorId, hidden: t.hidden, initiative: inits[i] })));
+      await combat.startCombat();
+      return { id: combat.id, sceneId: scene.id, tokens: tokens.map(t => t.id), scene: combat.scene?.name ?? null, order: combat.turns.map(c => c.name).join(", "),
+        queries: Object.keys(CONFIG.queries ?? {}).join(", ") };
+    }, { actorId: fixture.actorId, HERO });
+    info("encounter: the fight as the GM set it up", JSON.stringify(fight));
+    await sleep(1500);
+    const view = await encNow(phone);
+    const foundry = await foundrySees(desk, fight.id);
+    check("encounter: a player sees the turn order Foundry would show them", (names(view) === `SC Goblin A, ${HERO}, SC Ally, SC Goblin B`) && (names(view) === foundry)
+      && (view.rows.map(r => r.init).join() === "19,15,12,5"), `phone: ${names(view)} | Foundry: ${foundry} | ${JSON.stringify(view.rows)}`);
+    check("encounter: hit points only where the player may see them", !row(view, "SC Goblin A").hp && !row(view, "SC Goblin B").hp
+      && (row(view, HERO).hp.split("/")[0] === String(await desk.evaluate(() => game.user.character.system.attributes.hp.value))) && (row(view, "SC Ally").hp === "27/27")
+      && (row(view, HERO).tags === "You"), JSON.stringify(view.rows));
+    check("encounter: the round and the current turn show, the tab is marked, the screen is kept awake", (view.round === "Round 1") && row(view, "SC Goblin A").active
+      && !view.yours && view.live && view.awake, JSON.stringify({ round: view.round, live: view.live, awake: view.awake, yours: view.yours }));
+    await shot("encounter-player");
+  });
+  await step("encounter: the page follows the fight", async () => {
+    await gm.evaluate(id => game.combats.get(id).nextTurn(), fight.id);
+    await sleep(1200);
+    let view = await encNow(phone);
+    check("encounter: the page follows the turn and says when it is the player's", row(view, HERO).active && !row(view, "SC Goblin A").active && view.yours
+      && view.toast.includes("Your turn"), JSON.stringify(view));
+    await shot("encounter-your-turn");
+    await gm.evaluate(async ({ id, sceneId, tokens }) => {
+      const scene = game.scenes.get(sceneId);
+      await game.actors.getName("SC Ally").update({ "system.attributes.hp.value": 9 });
+      await game.actors.getName("SC Ally").toggleStatusEffect("prone", { active: true });
+      const c = game.combats.get(id).combatants.find(c => c.tokenId === tokens[4]);
+      await scene.tokens.get(tokens[4]).actor.update({ "system.attributes.hp.value": 0 });
+      await c.update({ defeated: true });
+    }, fight);
+    await sleep(1500);
+    view = await encNow(phone);
+    check("encounter: hit points and conditions follow the game", (row(view, "SC Ally").hp === "9/27") && /prone/i.test(row(view, "SC Ally").meta), JSON.stringify(row(view, "SC Ally")));
+    check("encounter: a defeated combatant is struck out", row(view, "SC Goblin B").defeated && (row(view, "SC Goblin B").tags === "Defeated") && !row(view, "SC Goblin A").defeated,
+      JSON.stringify(view.rows));
+    await shot("encounter-defeated");
+    await tab("More");
+    await sleep(600);
+    const away = await encNow(phone);
+    await tab("Encounter");
+    await sleep(900);
+    check("encounter: the screen is let go on other pages and kept again on return", !away.awake && (await encNow(phone)).awake);
+  });
+
+  let gmPhone = null;
+  const gmPhoneErrors = [];
+  await step("GM phone: the same GM user as the desktop logs in on a phone", async () => {
+    // The world as it stands after a dnd5e upgrade that wants its data brought up to date: the first GM client to
+    // open it would rewrite every actor, item and scene. The phone must leave that to the desktop.
+    const data = await gm.evaluate(async () => {
+      const was = game.settings.get("dnd5e", "systemMigrationVersion");
+      const needs = game.system.flags.needsMigrationVersion;
+      const stale = foundry.utils.isNewerVersion(needs, "5.0.0");
+      if ( stale ) { window.__scDataVersion = was; await game.settings.set("dnd5e", "systemMigrationVersion", "5.0.0"); }
+      return { was, needs, stale };
+    });
+    info("GM phone: the world's data version before the test", JSON.stringify(data));
+    gmPhoneCtx = await newPhone();
+    gmPhone = await gmPhoneCtx.newPage();
+    gmPhone.setDefaultTimeout(12000);
+    gmPhone.on("pageerror", e => gmPhoneErrors.push(String(e.stack ?? e)));
+    gmPhone.on("console", m => { if ( (m.type() === "error") && /sheet companion/i.test(m.text()) ) gmPhoneErrors.push(m.text()); });
+    await gmPhone.goto(`${URL_}/join`);
+    await gmPhone.waitForSelector('select[name="userid"] option', { state: "attached" });
+    await sleep(1500);
+    await gmPhone.selectOption('select[name="userid"]', { label: GM });
+    await gmPhone.locator('button[name="join"]').tap();
+    await gmPhone.waitForFunction(() => window.__sheetCompanion?.bridge?.status === "live", null, { timeout: 150000 });
+    const told = (await gmPhone.locator(`${ROOT} .toast`).innerText().catch(() => "")).replace(/\s+/g, " ");
+    await sleep(5000); // a data update of this small world would be over by now, and would have stamped the new version
+    const who = await gmPhone.evaluate(() => ({ name: game.user.name, gm: game.user.isGM, character: game.user.character?.name ?? null,
+      stoodDown: window.__sheetCompanion.stoodDown, stoodDownAt: window.__sheetCompanion.stoodDownAt, heldAt: window.__sheetCompanion.heldAt, isActiveGM: game.user.isActiveGM,
+      activeGM: game.users.activeGM?.name ?? null, dataUpdateWaiting: window.__sheetCompanion.dataUpdateWaiting,
+      updating: [...document.querySelectorAll("#notifications .notification")].map(n => n.textContent.trim().slice(0, 60)).filter(t => /migrat|updat/i.test(t)).join(" | ") }));
+    const after = await gm.evaluate(async () => {
+      const now = game.settings.get("dnd5e", "systemMigrationVersion");
+      if ( window.__scDataVersion !== undefined ) { await game.settings.set("dnd5e", "systemMigrationVersion", window.__scDataVersion); delete window.__scDataVersion; }
+      return { now, restored: game.settings.get("dnd5e", "systemMigrationVersion") };
+    });
+    if ( data.stale ) check("GM phone: a data update waiting after a dnd5e upgrade is left to the desktop, and the GM is told", (after.now === "5.0.0") && (after.restored === data.was)
+      && (who.dataUpdateWaiting === true) && /on the desktop/.test(told) && !who.updating, JSON.stringify({ after, told, who }));
+    else info("GM phone: this dnd5e asks for no data update from 5.0.0, so the hold was not exercised", JSON.stringify(data));
+    check("GM phone: it stood down, and held the data update, before the game was ready", ["setup", "starting"].includes(who.stoodDownAt) && ["setup", "starting"].includes(who.heldAt),
+      `stood down at ${who.stoodDownAt}, held at ${who.heldAt}`);
+    const view = await encNow(gmPhone);
+    const head = (await gmPhone.locator(`${ROOT} .head`).innerText()).replace(/\s+/g, " ").trim();
+    const tabs = (await gmPhone.locator(`${ROOT} .tab`).allTextContents()).join(", ");
+    info("GM phone: who it is", JSON.stringify(who));
+    check("GM phone: opens on the Encounter page with no character pages", who.gm && (who.character === null) && (view.on === "Encounter") && (tabs === "Encounter, More")
+      && (head === `${GM} Game Master`) && !view.toast.includes("No character"), JSON.stringify({ head, tabs, on: view.on, toast: view.toast }));
+    const foundry = await foundrySees(gm, fight.id);
+    check("GM phone: sees every combatant, the hidden one marked, with everyone's hit points", (names(view) === `SC Goblin A, ${HERO}, SC Ally, SC Lurker, SC Goblin B`)
+      && (names(view) === foundry) && view.rows.every(r => /^\d+\/\d+/.test(r.hp)) && (row(view, "SC Lurker").tags === "Hidden") && (row(view, HERO).tags === "")
+      && (row(view, "SC Goblin A").hp === "7/7") && (row(view, "SC Goblin B").hp === "0/7") && row(view, HERO).active && !view.yours && view.awake,
+      `phone: ${names(view)} | Foundry: ${foundry} | ${JSON.stringify(view.rows)}`);
+    check("GM phone: this client stands down, the desktop stays the game's active GM", (who.stoodDown === true) && (who.isActiveGM === false) && (who.activeGM === null)
+      && (await gm.evaluate(() => (game.user.isActiveGM === true) && game.socket.connected)), JSON.stringify(who));
+    await gmPhone.screenshot({ path: join(SHOTS, "encounter-gm-phone.png") });
+  });
+  await step("GM phone: turn events run once, on the desktop", async () => {
+    // Foundry runs the start of each turn (dnd5e hangs its recharges on it) on "the active GM". Count the runs on both
+    // clients of the one GM user.
+    const count = pg => pg.evaluate(id => {
+      const combat = game.combats.get(id);
+      window.__starts = [];
+      const original = combat._onStartTurn;
+      combat._onStartTurn = async function(combatant, ...rest) { window.__starts.push(combatant?.name ?? "?"); return original.call(this, combatant, ...rest); };
+    }, fight.id);
+    const starts = pg => pg.evaluate(() => window.__starts.length);
+    const next = async () => { await gm.evaluate(id => game.combats.get(id).nextTurn(), fight.id); await sleep(1500); };
+    await count(gm); await count(gmPhone);
+    await next();
+    const guarded = { desktop: await starts(gm), phone: await starts(gmPhone) };
+    check("GM phone: turn events run once, on the desktop", (guarded.desktop === 1) && (guarded.phone === 0), JSON.stringify(guarded));
+    const view = await encNow(gmPhone);
+    check("GM phone: the page follows the turn", row(view, "SC Ally").active && !row(view, HERO).active, JSON.stringify(view.rows.map(r => [r.name, r.active])));
+    // The control: with the stand-down taken away, Foundry does run them on the phone as well. Then it is put back.
+    await gmPhone.evaluate(() => { delete game.user.isActiveGM; delete game.users.activeGM; });
+    await next();
+    const bare = { desktop: await starts(gm), phone: await starts(gmPhone) };
+    check("GM phone: (control) without the stand-down Foundry would run them on both", (bare.desktop === 2) && (bare.phone === 1), JSON.stringify(bare));
+    const again = await gmPhone.evaluate(async () => (await import("/__sheet_companion__/bridge/guard.mjs")).standDownGM({ user: game.user, users: game.users }));
+    await next();
+    const back = { desktop: await starts(gm), phone: await starts(gmPhone) };
+    check("GM phone: stood down again, the desktop alone runs the next turn", again && (back.desktop === 3) && (back.phone === 1), JSON.stringify(back));
+  });
+  await step("encounter: a combatant revealed by the GM appears, and the page empties when the fight ends", async () => {
+    await gm.evaluate(async ({ id, sceneId, tokens }) => {
+      await game.scenes.get(sceneId).tokens.get(tokens[3]).update({ hidden: false });
+      await game.combats.get(id).combatants.find(c => c.tokenId === tokens[3]).update({ hidden: false });
+      await game.scenes.get(sceneId).tokens.get(tokens[0]).actor.update({ "system.attributes.hp.value": 3 });
+    }, fight);
+    await sleep(1500);
+    const seen = await encNow(phone);
+    const all = await encNow(gmPhone);
+    check("encounter: a combatant the GM reveals appears for the player", names(seen) === `SC Goblin A, ${HERO}, SC Ally, SC Lurker, SC Goblin B`, names(seen));
+    check("encounter: tokens that share an actor keep their own hit points", (row(all, "SC Goblin A").hp === "3/7") && (row(all, "SC Lurker").hp === "7/7")
+      && (row(all, "SC Goblin B").hp === "0/7") && (row(all, "SC Lurker").tags === ""), JSON.stringify(all.rows));
+    await gmPhone.screenshot({ path: join(SHOTS, "encounter-gm-phone-late.png") });
+    await gm.evaluate(id => game.combats.get(id).delete(), fight.id);
+    await sleep(1500);
+    const [a, b] = [await encNow(phone), await encNow(gmPhone)];
+    check("encounter: the page empties on both phones when the fight ends", a.empty.includes("No encounter is running") && b.empty.includes("No encounter is running")
+      && !a.live && !b.live && !a.awake && !b.awake, JSON.stringify({ player: a, gm: b }));
+    check("GM phone: no page errors", gmPhoneErrors.length === 0, gmPhoneErrors.slice(0, 5).join(" | ").slice(0, 900));
+  });
+  await gmPhoneCtx?.close().catch(() => {});
+  check("desktop GM: still connected and the active GM once the phone has gone", await gm.evaluate(() => game.socket.connected && (game.user.isActiveGM === true)));
+  await tab("Abilities");
+
   await step("connection: a drop shows offline, then the sheet comes back", async () => {
     await phone.evaluate(() => game.socket.io.engine.close());
     await sleep(400);

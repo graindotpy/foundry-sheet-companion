@@ -23,7 +23,8 @@ function browserHost() {
     getAppVersion: () => "dev",
     getUpdateUrl: () => "",
     reload: () => globalThis.location?.reload(),
-    disconnect: () => {}
+    disconnect: () => {},
+    keepAwake: on => { globalThis.__sheetCompanionAwake = !!on; }
   };
 }
 
@@ -46,7 +47,9 @@ function nativeHost(n) {
     getAppVersion: () => call("getAppVersion") || "",
     getUpdateUrl: () => call("getUpdateUrl") || "",
     reload: () => call("reload"),
-    disconnect: () => call("disconnect")
+    disconnect: () => call("disconnect"),
+    // An older app has no such call: the screen then simply follows the phone's own timeout.
+    keepAwake: on => { if ( typeof n.keepAwake === "function" ) call("keepAwake", !!on); }
   };
 }
 

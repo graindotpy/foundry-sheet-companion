@@ -124,6 +124,33 @@ export const PAGES = {
       p.languages.length ? section("Languages", h("p", { class: "plain" }, p.languages.join(", "))) : null);
   },
 
+  encounter(p) {
+    if ( !p.running ) {
+      return h("div", { class: "page-body" },
+        h("p", { class: "empty" }, "No encounter is running."),
+        h("p", { class: "plain quiet centre" }, "When one starts in the game, the turn order shows here."));
+    }
+    return h("div", { class: "page-body" },
+      h("div", { class: "enc-head" },
+        h("h2", { class: "enc-round" }, p.started ? `Round ${p.round}` : "Not started"),
+        p.yours ? h("span", { class: "enc-yours" }, "Your turn") : null),
+      !p.rows.length ? h("p", { class: "empty" }, "Nobody is in this encounter yet.") : null,
+      h("ol", { class: "enc-list" }, p.rows.map(r =>
+        h("li", { class: `enc-row${r.active ? " active" : ""}${r.defeated ? " defeated" : ""}${r.hidden ? " unseen" : ""}`,
+          dataset: { combatant: r.id }, "aria-current": r.active ? "true" : null },
+        h("span", { class: "enc-init", "aria-label": r.initiative === "–" ? "No initiative yet" : `Initiative ${r.initiative}` }, r.initiative),
+        h("span", { class: "row-main" },
+          h("span", { class: "row-name" }, r.name,
+            r.mine ? h("span", { class: "enc-tag" }, "You") : null,
+            r.hidden ? h("span", { class: "enc-tag" }, "Hidden") : null,
+            r.defeated ? h("span", { class: "enc-tag" }, "Defeated") : null),
+          r.conditions ? h("span", { class: "row-meta" }, r.conditions) : null),
+        r.hp ? h("span", { class: `enc-hp${r.hp.state ? ` ${r.hp.state}` : ""}`, "aria-label": `Hit points ${r.hp.value} of ${r.hp.max}` },
+          h("span", { class: "enc-hp-value" }, String(r.hp.value), h("small", {}, ` / ${r.hp.max}`),
+            r.hp.temp ? h("small", { class: "temp" }, ` +${r.hp.temp}`) : null),
+          h("span", { class: "hp-bar" }, h("span", { style: `width:${r.hp.pct}%` }))) : null))));
+  },
+
   more(p, ctx) {
     const modes = [["publicroll", "Everyone"], ["gmroll", "GM and me"], ["blindroll", "GM only"], ["selfroll", "Only me"]];
     const tested = (/^13\./.test(p.versions.foundry) && /^5\./.test(p.versions.system)) || (!p.versions.foundry && !p.versions.system);
@@ -131,11 +158,11 @@ export const PAGES = {
       p.characters.length > 1 ? section("Character",
         h("div", { class: "segmented", role: "group" }, p.characters.map(c =>
           actButton("chooseCharacter", { actorId: c.id }, { class: c.id === p.actorId ? "seg on" : "seg", "aria-pressed": String(c.id === p.actorId) }, c.name)))) : null,
-      section("Rest",
+      p.bare ? null : section("Rest",
         h("div", { class: "pair" },
           actButton("shortRest", {}, { class: "btn" }, "Short rest"),
           actButton("longRest", {}, { class: "btn" }, "Long rest"))),
-      section("Who sees my rolls",
+      p.bare ? null : section("Who sees my rolls",
         h("div", { class: "segmented", role: "group" }, modes.map(([mode, label]) =>
           actButton("setRollMode", { mode }, { class: p.rollMode === mode ? "seg on" : "seg", "aria-pressed": String(p.rollMode === mode) }, label)))),
       section("Connection",

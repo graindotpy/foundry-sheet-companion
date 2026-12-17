@@ -4,6 +4,7 @@ export class SnapshotBridge {
     this.sheet = sheet ?? null;
     this.status = status;
     this.rolls = [];
+    this.encounter = null;
     this._subs = new Set();
   }
 

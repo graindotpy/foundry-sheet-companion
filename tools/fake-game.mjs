@@ -107,15 +107,64 @@ window.ui = { notifications: { notify() {} } };
 // Like Foundry: a complaint about the screen size every time the window changes size (a phone's keyboard opening).
 window.addEventListener("resize", () => window.ui.notifications.notify("ERROR.RESOLUTION.Scale", "error", { permanent: true, format: { curWidth: innerWidth, curHeight: innerHeight, reqWidth: 1024, reqHeight: 768 } }));
 const listeners = { modifyDocument: [() => {}] };
+// /game?gm=1 is the same page for a GM login with no character of its own. Like Foundry, "the active GM" is a user,
+// not a connection: this user is it (the getters sit on the classes, as Foundry's do).
+const asGM = new URLSearchParams(location.search).has("gm");
+class FakeUser { get isActiveGM() { return this === window.game.users.activeGM; } }
+class FakeUsers {
+  get activeGM() { return this.getDesignatedUser(u => u.active && u.isGM); }
+  getDesignatedUser(test) { return this.contents.find(test) ?? null; }
+  [Symbol.iterator]() { return this.contents[Symbol.iterator](); }
+}
+const me = Object.assign(new FakeUser(), asGM ? { id: "gm", name: "Adam", isGM: true, active: true, character: null } : { id: "u1", name: "Akra's player", active: true, character: actor });
+const others = asGM ? [{ id: "u1", active: true }] : [Object.assign(new FakeUser(), { id: "gm", isGM: true, active: true })];
+// A fight, in the shape Foundry's Combat has for this user: window.fight.start(), .next(), .end() move it along and
+// fire the hooks every client gets.
+const fighter = (id, name, initiative, more = {}) => ({ id, name, initiative, hidden: false, isOwner: asGM, permission: asGM ? 3 : 0, defeated: false,
+  get visible() { return this.isOwner || !this.hidden; }, get isDefeated() { return this.defeated; },
+  actor: { temporaryEffects: [], system: { attributes: { hp: { value: 20, max: 20, temp: 0 } } } }, ...more });
+const combats = [];
+const fire = (name, ...args) => hooks[name]?.forEach(fn => fn(...args));
+window.fight = {
+  start() {
+    const turns = [fighter("c1", "Hobgoblin Captain", 19), fighter("c2", "Akra Stonehammer", 17, { isOwner: true, permission: 3, actor }),
+      fighter("c3", "Goblin Ambusher", 12, { hidden: true }), fighter("c4", "Goblin", 8)];
+    const combat = { id: "fight1", active: true, scene: null, round: 1, turn: 0, turns, get combatant() { return this.turns[this.turn]; }, get started() { return this.round > 0; } };
+    combats.push(combat);
+    fire("createCombat", combat);
+  },
+  next() {
+    const combat = combats[0];
+    combat.turn += 1;
+    if ( combat.turn >= combat.turns.length ) { combat.turn = 0; combat.round += 1; }
+    fire("updateCombat", combat, { turn: combat.turn, round: combat.round });
+    fire("combatTurnChange", combat, {}, { turn: combat.turn, round: combat.round });
+  },
+  fell(id) {
+    const c = combats[0].turns.find(t => t.id === id);
+    c.defeated = true; c.actor.system.attributes.hp.value = 0;
+    fire("updateCombatant", c, { defeated: true });
+  },
+  end() { const [combat] = combats.splice(0, 1); fire("deleteCombat", combat); }
+};
 window.game = {
-  version: "13.351", system: { id: "dnd5e", version: "5.3.3" }, user: { id: "u1", character: actor },
-  users: { contents: [{ id: "u1" }, { id: "gm", isGM: true, active: true }] },
+  version: "13.351", system: { id: "dnd5e", version: "5.3.3", flags: { needsMigrationVersion: "5.3.0" } }, world: { flags: {} }, user: me, combats: { contents: combats },
+  users: Object.assign(new FakeUsers(), { contents: [me, ...others] }),
   actors: { filter: fn => [actor].filter(fn) }, modules: { filter: () => [] },
-  settings: { get: (ns, key) => key === "rollMode" ? "publicroll" : false, set: async () => {} },
+  // /game?gm=1&stale=1: the world's data was last brought up to date by an older dnd5e.
+  settings: { get: (ns, key) => key === "rollMode" ? "publicroll" : key === "systemMigrationVersion" ? (new URLSearchParams(location.search).has("stale") ? "5.0.0" : "5.3.3") : false, set: async () => {} },
   socket: { listeners: n => [...(listeners[n] ?? [])], off: n => { listeners[n] = []; }, on: (n, fn) => (listeners[n] ??= []).push(fn), io: { on() {} } },
   i18n: { localize: s => s, format: s => s }
 };
-setTimeout(() => { window.game.ready = true; }, 400);
+// At "ready" dnd5e asks any GM client whether the world's data needs bringing up to date, and does it there and then.
+const newerThan = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true }) > 0;
+setTimeout(() => {
+  const g = window.game;
+  window.activeGMAtReady = g.user.isActiveGM;
+  const cv = g.settings.get("dnd5e", "systemMigrationVersion") || g.world.flags.dnd5e?.version;
+  window.migratedHere = !!g.user.isGM && (!cv || newerThan(g.system.flags.needsMigrationVersion, cv));
+  g.ready = true;
+}, 400);
 </script></body></html>`;
 
 

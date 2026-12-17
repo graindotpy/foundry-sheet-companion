@@ -198,6 +198,79 @@ try {
   await page.waitForTimeout(400);
   check("result card: a roll made at the desktop joins the strip but raises no card", (await page.locator("#sheet-companion-root .result").innerText()).includes("9")
     && ((await page.locator("#sheet-companion-root .outcome.show").count()) === 0));
+  // The Encounter page: the fight as this player may see it, followed as it moves.
+  const enc = `${root} .page[data-page="encounter"]`;
+  const rows = () => page.evaluate(() => [...document.querySelector("#sheet-companion-root").shadowRoot.querySelectorAll(".enc-row")].map(r => ({
+    name: r.querySelector(".row-name")?.firstChild?.textContent.trim(), init: r.querySelector(".enc-init")?.textContent.trim(), hp: r.querySelector(".enc-hp")?.textContent.replace(/\s+/g, "") ?? "",
+    active: r.classList.contains("active"), defeated: r.classList.contains("defeated"), tags: [...r.querySelectorAll(".enc-tag")].map(t => t.textContent.trim()).join() })));
+  const names = list => list.map(r => r.name).join();
+  check("encounter: a player is not stood down as GM", await page.evaluate(() => (window.__sheetCompanion.stoodDown === false) && (window.game.users.activeGM?.id === "gm")));
+  await page.locator(`${root} .tab`, { hasText: "Encounter" }).tap();
+  await page.waitForTimeout(1500);
+  check("encounter: the page says so when no fight is running", (await page.locator(enc).innerText()).includes("No encounter is running")
+    && (await page.evaluate(() => window.__sheetCompanionAwake !== true)));
+  await page.evaluate(() => window.fight.start());
+  await page.waitForTimeout(400);
+  let fight = await rows();
+  check("encounter: the turn order shows, without the combatant hidden from this player", names(fight) === "Hobgoblin Captain,Akra Stonehammer,Goblin"
+    && (fight.map(r => r.init).join() === "19,17,8"), JSON.stringify(fight));
+  check("encounter: hit points only for the player's own character", !fight[0].hp && fight[1].hp.startsWith("31/38") && !fight[2].hp
+    && (fight[1].tags === "You"), JSON.stringify(fight));
+  check("encounter: the current turn is marked and the round shown", fight[0].active && !fight[1].active
+    && ((await page.locator(`${enc} .enc-round`).innerText()) === "Round 1") && ((await page.locator(`${enc} .enc-yours`).count()) === 0));
+  check("encounter: the tab is marked while a fight runs, and the screen is kept awake on this page",
+    (await page.locator(`${root} .tab.live`, { hasText: "Encounter" }).count()) === 1 && (await page.evaluate(() => window.__sheetCompanionAwake === true)));
+  await page.evaluate(() => window.fight.next());
+  await page.waitForTimeout(400);
+  fight = await rows();
+  check("encounter: the page follows the turn and says when it is yours", fight[1].active && !fight[0].active
+    && ((await page.locator(`${enc} .enc-yours`).innerText()) === "Your turn") && (await page.locator(`${root} .toast`).innerText()).includes("Your turn"), JSON.stringify(fight));
+  await page.evaluate(() => window.fight.fell("c4"));
+  await page.waitForTimeout(400);
+  fight = await rows();
+  check("encounter: a defeated combatant is struck out", fight[2].defeated && (fight[2].tags === "Defeated") && !fight[1].defeated, JSON.stringify(fight));
+  await page.locator(`${root} .tab`, { hasText: "More" }).tap();
+  await page.waitForTimeout(700);
+  check("encounter: the screen is let go on any other page", await page.evaluate(() => window.__sheetCompanionAwake === false));
+  await page.evaluate(() => window.fight.end());
+  await page.waitForTimeout(400);
+  check("encounter: the page empties when the fight ends", (await page.locator(enc).innerText()).includes("No encounter is running")
+    && ((await page.locator(`${root} .tab.live`).count()) === 0));
+
+  // A GM login with no character: a second screen for the fight, which never acts as the game's GM.
+  const gm = await ctx.newPage();
+  gm.on("pageerror", e => errors.push(String(e.stack ?? e)));
+  gm.on("console", m => { if ( m.type() === "error" ) errors.push(m.text()); });
+  await gm.goto(`${base}/game?gm=1`);
+  await gm.waitForFunction(() => window.__sheetCompanionState === "live", null, { timeout: 10000 });
+  await gm.waitForSelector(`${root} .app.ready`);
+  const gmHead = (await gm.locator(`${root} .head`).innerText()).replace(/\s+/g, " ").trim();
+  check("GM login: opens on the Encounter page with no character pages", (gmHead === "Adam Game Master")
+    && ((await gm.locator(`${root} .tab`).allInnerTexts()).join() === "Encounter,More")
+    && ((await gm.locator(`${root} .tab.on`).innerText()) === "Encounter"), gmHead);
+  check("GM login: no warning about a missing character and no roll hint", !(await gm.locator(`${root} .toast`).innerText()).includes("No character")
+    && (await gm.locator(`${root} .result`).isHidden()));
+  check("GM login: this client never counts as the game's active GM", await gm.evaluate(() => (window.__sheetCompanion.stoodDown === true)
+    && (window.game.user.isActiveGM === false) && (window.game.users.activeGM === null) && (window.game.user.isGM === true)));
+  check("GM login: it stood down before the game was ready", await gm.evaluate(() => window.activeGMAtReady === false));
+  await gm.evaluate(() => window.fight.start());
+  await gm.waitForTimeout(400);
+  const all = await gm.evaluate(() => [...document.querySelector("#sheet-companion-root").shadowRoot.querySelectorAll(".enc-row")].map(r => ({
+    name: r.querySelector(".row-name")?.firstChild?.textContent.trim(), hp: r.querySelector(".enc-hp")?.textContent.replace(/\s+/g, "") ?? "", tags: [...r.querySelectorAll(".enc-tag")].map(t => t.textContent.trim()).join() })));
+  check("GM login: sees every combatant, the hidden one marked, with everyone's hit points", (names(all) === "Hobgoblin Captain,Akra Stonehammer,Goblin Ambusher,Goblin")
+    && all.every(r => /^\d+\/\d+/.test(r.hp)) && (all[2].tags === "Hidden") && (all[1].tags === ""), JSON.stringify(all));
+  check("GM login: the screen is kept awake while the fight shows", await gm.evaluate(() => window.__sheetCompanionAwake === true));
+  check("GM login: no data update is waiting, and none is run", await gm.evaluate(() => (window.migratedHere === false) && (window.__sheetCompanion.dataUpdateWaiting === false)));
+  await gm.locator(`${root} .tab`, { hasText: "More" }).tap();
+  await gm.waitForTimeout(700);
+  const more = (await gm.locator(`${root} .page[data-page="more"]`).innerText()).replace(/\s+/g, " ");
+  check("GM login: More offers the connection only, no rests, roll privacy or characters", more.includes("Disconnect") && !/Short rest|Who sees my rolls|Character/.test(more), more.slice(0, 200));
+  await gm.goto(`${base}/game?gm=1&stale=1`);
+  await gm.waitForFunction(() => window.__sheetCompanionState === "live", null, { timeout: 10000 });
+  await gm.waitForTimeout(300);
+  check("GM login: a data update waiting after a dnd5e upgrade is left to the desktop, and the GM is told", await gm.evaluate(() => (window.migratedHere === false)
+    && (window.__sheetCompanion.dataUpdateWaiting === true)) && (await gm.locator(`${root} .toast`).innerText()).includes("on the desktop"));
+  await gm.close();
   check("no page errors", errors.length === 0, errors.join(" | ").slice(0, 600));
 } finally {
   await browser.close();

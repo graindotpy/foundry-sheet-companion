@@ -42,7 +42,7 @@ export function mount(rootEl, bridge, host, opts = {}) {
     get: () => { try { return localStorage.getItem(PAGE_KEY) ?? ""; } catch { return ""; } },
     set: id => { try { localStorage.setItem(PAGE_KEY, id); } catch { /* storage unavailable */ } }
   };
-  const state = { pageId: remember.get(), panel: null, rolls: bridge.rolls ?? [], model: buildPages(bridge.sheet),
+  const state = { pageId: remember.get(), panel: null, rolls: bridge.rolls ?? [], model: buildPages(bridge.sheet, bridge.encounter),
     /** dnd5e's roll window, ready to draw as the sheet's own roll box (model/prompt.mjs), and what was entered in it. */
     prompt: buildPrompt(bridge.prompt), promptValues: {},
     /** The results held up at the top of the screen, newest first. */
@@ -81,6 +81,11 @@ export function mount(rootEl, bridge, host, opts = {}) {
     const pct = header.hp.max > 0 ? Math.round(100 * Math.min(1, Math.max(0, header.hp.value / header.hp.max))) : 0;
     const notes = [...header.conditions, ...header.concentration.map(n => `Concentrating on ${n}`)]
       .filter((v, i, all) => all.indexOf(v) === i);
+    headEl.classList.toggle("bare", !!header.bare);
+    if ( header.bare ) {
+      headEl.replaceChildren(h("div", { class: "who" }, h("h1", {}, header.name), header.subtitle && h("p", { class: "sub" }, header.subtitle)));
+      return;
+    }
     headEl.replaceChildren(
       h("div", { class: "who" },
         h("h1", {}, header.name),
@@ -106,8 +111,8 @@ export function mount(rootEl, bridge, host, opts = {}) {
 
   function drawStrip() {
     stripEl.replaceChildren(...state.model.pages.map(p =>
-      h("button", { type: "button", class: p.id === state.pageId ? "tab on" : "tab", dataset: { page: p.id },
-        "aria-current": p.id === state.pageId ? "page" : null }, p.title)));
+      h("button", { type: "button", class: `tab${p.id === state.pageId ? " on" : ""}${p.started ? " live" : ""}`, dataset: { page: p.id },
+        "aria-current": p.id === state.pageId ? "page" : null, "aria-label": p.started ? `${p.title}, in progress` : null }, p.title)));
     const on = stripEl.querySelector(".tab.on");
     if ( on ) stripEl.scrollLeft = on.offsetLeft - (stripEl.clientWidth - on.offsetWidth) / 2;
   }
@@ -122,7 +127,8 @@ export function mount(rootEl, bridge, host, opts = {}) {
         sections.set(p.id, el);
         return el;
       }));
-      state.pageId = ids[startIndex(ids, state.pageId)] ?? "";
+      // A login with no character is there for the fight: it opens on the Encounter page, whatever was open last.
+      state.pageId = (state.model.header.bare && ids.includes("encounter")) ? "encounter" : (ids[startIndex(ids, state.pageId)] ?? "");
     }
     for ( const page of state.model.pages ) {
       const el = sections.get(page.id);
@@ -141,6 +147,8 @@ export function mount(rootEl, bridge, host, opts = {}) {
   function drawResult() {
     const last = state.rolls[0];
     resultEl.className = `result${last ? ` ${last.kind}` : ""}${last?.crit ? " crit" : ""}${last?.fumble ? " fumble" : ""}`;
+    // With no character there is nothing to roll, so the hint about gold numbers stays away.
+    resultEl.hidden = !last && !!state.model.header.bare;
     resultEl.replaceChildren(last
       ? h("span", { class: "result-line" }, h("span", { class: "result-total" }, String(last.total)),
         h("span", { class: "row-main" }, h("span", { class: "row-name" }, last.label), h("span", { class: "row-meta" }, last.formula)))
@@ -190,9 +198,46 @@ export function mount(rootEl, bridge, host, opts = {}) {
     drawOutcome();
   }
 
+  /* ---------- the encounter ---------- */
+
+  let turnId = "";
+  let awake = false;
+  /** The screen stays on while the Encounter page is the one in view and there is an encounter to watch. */
+  function keepAwake() {
+    const want = (state.pageId === "encounter") && !!bridge.encounter && (bridge.status === "live");
+    if ( want === awake ) return;
+    awake = want;
+    try { host.keepAwake?.(want); } catch { /* an older shell */ }
+  }
+
+  /** Bring the combatant whose turn it is to the middle of the Encounter page. Only that page is moved. */
+  function showTurn() {
+    const section = sections.get("encounter");
+    const row = section?.querySelector(".enc-row.active");
+    if ( !row ) return;
+    const from = section.getBoundingClientRect();
+    const at = row.getBoundingClientRect();
+    section.scrollTop += (at.top - from.top) - ((section.clientHeight - at.height) / 2);
+  }
+
+  function onEncounter() {
+    state.model = buildPages(bridge.sheet, bridge.encounter);
+    drawPages();
+    drawStrip();
+    const page = state.model.pages.find(p => p.id === "encounter");
+    const now = page?.activeId ?? "";
+    if ( now !== turnId ) {
+      turnId = now;
+      showTurn();
+      if ( page?.yours ) toast("Your turn.");
+    }
+    keepAwake();
+  }
+
   function drawAll() {
-    state.model = buildPages(bridge.sheet);
+    state.model = buildPages(bridge.sheet, bridge.encounter);
     drawHead(); drawBanner(); drawPages(); drawStrip(); drawResult(); drawPanel(); drawOutcome();
+    keepAwake();
   }
 
   function toast(message, level = "info") {
@@ -411,8 +456,10 @@ export function mount(rootEl, bridge, host, opts = {}) {
       const page = state.model.pages[pageIndexAt(pagerEl.scrollLeft, pagerEl.clientWidth, state.model.pages.length)];
       if ( !page || (page.id === state.pageId) ) return;
       state.pageId = page.id;
-      remember.set(page.id);
+      if ( !state.model.header.bare ) remember.set(page.id);
       drawStrip();
+      keepAwake();
+      if ( page.id === "encounter" ) showTurn();
       // Moving on to another page puts away a result that has no box holding it up.
       if ( !state.panel && !state.prompt ) clearOutcome();
     }, 80);
@@ -422,6 +469,7 @@ export function mount(rootEl, bridge, host, opts = {}) {
   css.addEventListener("load", () => {
     placePager();
     drawStrip();
+    showTurn();
     // Glides are switched on only after the styled page has been drawn once (see "ready" in styles.css).
     const later = globalThis.requestAnimationFrame ?? (fn => setTimeout(fn, 32));
     later(() => later(() => app.classList.add("ready")));
@@ -433,7 +481,8 @@ export function mount(rootEl, bridge, host, opts = {}) {
 
   const unsubscribe = bridge.subscribe(event => {
     if ( event.type === "sheet" ) drawAll();
-    else if ( event.type === "status" ) { drawBanner(); drawPages(); drawPanel(); }
+    else if ( event.type === "status" ) { drawBanner(); drawPages(); drawPanel(); keepAwake(); }
+    else if ( event.type === "encounter" ) onEncounter();
     else if ( event.type === "toast" ) toast(event.message, event.level);
     else if ( event.type === "prompt" ) onPrompt(event.prompt);
     else if ( event.type === "roll" ) {
@@ -450,6 +499,7 @@ export function mount(rootEl, bridge, host, opts = {}) {
   });
 
   drawAll();
+  turnId = state.model.pages.find(p => p.id === "encounter")?.activeId ?? "";
 
   return {
     /** The Android back button: close an open panel. Returns whether anything was closed. */
@@ -458,6 +508,7 @@ export function mount(rootEl, bridge, host, opts = {}) {
     toast,
     destroy() {
       unsubscribe();
+      if ( awake ) { try { host.keepAwake?.(false); } catch { /* an older shell */ } }
       globalThis.removeEventListener?.("resize", onResize);
       shadow.replaceChildren();
     }

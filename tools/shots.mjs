@@ -70,6 +70,19 @@ try {
   await page.locator(".result").tap();
   await page.waitForTimeout(300);
   await page.screenshot({ path: `${out}/panel-rolls.png` });
+  // The Encounter page: as a player, then as a GM login with no character.
+  for ( const who of ["player", "gm"] ) {
+    await page.goto(`http://127.0.0.1:${port}/local.html?preview=1&encounter=${who}`);
+    await page.waitForSelector("#sheet-companion-local .app.ready");
+    await page.locator(".tab", { hasText: "Encounter" }).first().tap();
+    await page.waitForTimeout(1600);
+    await page.screenshot({ path: `${out}/encounter-${who}.png` });
+  }
+  await page.goto(`http://127.0.0.1:${port}/local.html?preview=1`);
+  await page.waitForSelector("#sheet-companion-local .app.ready");
+  await page.locator(".tab", { hasText: "Encounter" }).first().tap();
+  await page.waitForTimeout(1600);
+  await page.screenshot({ path: `${out}/encounter-none.png` });
   await page.goto(`http://127.0.0.1:${port}/local.html`);
   await page.waitForTimeout(300);
   await page.screenshot({ path: `${out}/setup.png` });
